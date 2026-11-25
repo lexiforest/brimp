@@ -497,11 +497,6 @@ function __finalizeWebIdlInterfaces() {
   }
   delete globalThis.__brimpInstallShapePlaceholders;
   __installWindowAccessors(diagnosticsRecursive);
-  // Complete the surface from WebKit's IDL once every core API and plugin has
-  // installed its own, and after the window accessor pass has moved the global's
-  // members off Window.prototype.
-  if (globalThis.__skipIdl === undefined) globalThis.__brimpInstallIdlSurface?.();
-  delete globalThis.__brimpInstallIdlSurface;
   __markConsoleMembers();
   for (const name of Object.getOwnPropertyNames(globalThis)) {
     if (__initialGlobalNames.has(name)) continue;

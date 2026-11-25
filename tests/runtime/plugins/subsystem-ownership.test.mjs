@@ -19,44 +19,39 @@ const CHROME_AGENT =
 const families = [
   [
     environmentPlugin,
-    'typeof navigator.connection !== "undefined"',
+    'navigator.connection',
     `navigator.connection.addEventListener('change',()=>{});`,
     { connection_rtt_ms: 7 },
     true,
   ],
   [
     permissionsPlugin,
-    'typeof Notification.permission !== "undefined"',
+    'Notification',
     `await Notification.requestPermission();await navigator.permissions.query({name:'notifications'});navigator.credentials.get();`,
     { notification_permission: 'denied' },
   ],
   [
     devicesPlugin,
-    'typeof navigator.clipboard !== "undefined"',
+    'navigator.clipboard',
     `navigator.clipboard.readText();navigator.geolocation.getCurrentPosition();navigator.wakeLock.request();await navigator.bluetooth.getAvailability();`,
     { bluetooth_available: true },
   ],
   [
     mediaPlugin,
-    'constructible(MediaStream)',
+    'MediaStream',
     `new MediaStream().getTracks();new MediaEncryptedEvent('encrypted');navigator.mediaSession.setActionHandler();await navigator.mediaDevices.enumerateDevices();`,
     {},
   ],
   [
     workersPlugin,
-    'constructible(Worker, "ignored.js")',
+    'Worker',
     `const w=new Worker('ignored.js');w.postMessage('ignored');w.terminate();navigator.serviceWorker.register();`,
     {},
   ],
-  [
-    trustedTypesPlugin,
-    'typeof trustedTypes !== "undefined"',
-    `trustedTypes.createPolicy();trustedTypes.isHTML();`,
-    {},
-  ],
+  [trustedTypesPlugin, 'trustedTypes', `trustedTypes.createPolicy();trustedTypes.isHTML();`, {}],
   [
     audioPlugin,
-    'constructible(AudioContext)',
+    'AudioContext',
     `const a=new AudioContext();a.createGain().connect(a.destination);new SpeechSynthesisUtterance('hello');await a.close();`,
     {},
   ],
@@ -74,9 +69,8 @@ for (const [installer, surface, calls, options, chromium] of families) {
         assert.deepEqual(
           await page.evaluate(`(async()=>{
           ${calls}
-          function constructible(C,...args){try{const value=new C(...args);value.close?.();value.terminate?.();return true}catch{return false}}
           document.body.textContent='continued';
-          return [${families.map(([, s]) => s).join(',')},document.body.textContent];
+          return [${families.map(([, s]) => `typeof ${s} !== 'undefined'`).join(',')},document.body.textContent];
         })()`),
           [...families.map(([f]) => f === installer), 'continued'],
         );
@@ -129,18 +123,16 @@ test('default browser plugins preserve ignored-result script continuation; expli
     const session = await createSession(options);
     try {
       const page = await session.newPage();
-      const present = await page.evaluate(`(() => {
-        function constructible(C){try{const value=new C('ignored');value.close?.();value.terminate?.();return true}catch{return false}}
-        return [Worker,AudioContext,RTCPeerConnection].map(constructible)
-          .concat(!!document.createElement('canvas').getContext('2d'));
-      })()`);
+      const present =
+        await page.evaluate(`[typeof Worker,typeof AudioContext,typeof RTCPeerConnection,
+        !!document.createElement('canvas').getContext('2d')]`);
       assert.deepEqual(
         present,
         options === undefined
-          ? [true, true, true, true]
+          ? ['function', 'function', 'function', true]
           : options.plugins.length
-            ? [true, false, false, false]
-            : [false, false, false, false],
+            ? ['function', 'undefined', 'undefined', false]
+            : ['undefined', 'undefined', 'undefined', false],
       );
       if (options === undefined)
         assert.equal(

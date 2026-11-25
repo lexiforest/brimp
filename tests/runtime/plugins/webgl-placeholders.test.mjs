@@ -77,17 +77,16 @@ test('ignored-result graphics workload continues while existing buffers and read
   );
 });
 
-test('WebGL IDL names remain available while contexts require the graphics plugin', async () => {
+test('WebGL remains an optional graphics plugin surface', async () => {
   assert.deepEqual(
     await evaluate(
       `(() => ({
     webgl:typeof WebGLRenderingContext,webgl2:typeof WebGL2RenderingContext,
-    getContext:typeof document.createElement('canvas').getContext,
-    context:document.createElement('canvas').getContext('webgl')
+    getContext:typeof document.createElement('canvas').getContext
   }))()`,
       [],
     ),
-    { webgl: 'function', webgl2: 'function', getContext: 'function', context: null },
+    { webgl: 'undefined', webgl2: 'undefined', getContext: 'function' },
   );
   assert.deepEqual(
     await evaluate(
@@ -97,6 +96,6 @@ test('WebGL IDL names remain available while contexts require the graphics plugi
   }))()`,
       [canvasPlugin()],
     ),
-    { webgl: 'function', webgl2: 'function', context: null },
+    { webgl: 'undefined', webgl2: 'undefined', context: null },
   );
 });

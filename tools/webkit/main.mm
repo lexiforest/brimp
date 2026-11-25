@@ -3,6 +3,7 @@
 #import <WebKit/WebKit.h>
 #import <WebKit/WKProcessPoolPrivate.h>
 #import <WebKit/WKWebViewConfigurationPrivate.h>
+#import <WebKit/WKPreferencesPrivate.h>
 #import <WebKit/WKWebViewPrivate.h>
 #import <WebKit/WKUIDelegatePrivate.h>
 #import <WebKit/_WKAutomationSession.h>
@@ -93,7 +94,6 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     _pendingPopups = [NSMutableSet new];
     _internalId = -1;
     auto *configuration = [_WKAutomationSessionConfiguration new];
-    configuration.navigatorWebDriverEnabled = YES;
     _automation = [[_WKAutomationSession alloc] initWithConfiguration:configuration];
     _automation.sessionIdentifier = [[NSUUID UUID] UUIDString];
     _automation.delegate = self;
@@ -181,6 +181,11 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     configuration.processPool = _pool;
     configuration.websiteDataStore = _store;
     configuration._controlledByAutomation = YES;
+    // Present the Safari application token and hide the automation flag from
+    // page script; WebKit otherwise reports navigator.webdriver for every
+    // automation-controlled view.
+    configuration.applicationNameForUserAgent = @"Version/27.2 Safari/605.1.15";
+    configuration.preferences._navigatorWebDriverActivePolicy = _WKNavigatorWebDriverActivePolicyDisabled;
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = YES;
     WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 720) configuration:configuration];
     page.navigationDelegate = self;

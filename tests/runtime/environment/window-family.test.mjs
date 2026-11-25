@@ -12,20 +12,6 @@ const inventory = JSON.parse(
 const handlers = inventory.windowHandlers;
 const constructors = inventory.windowConstructors;
 
-test('unqualified IDL globals use the window receiver without plugins', async () => {
-  const session = await createSession({ plugins: [] });
-  try {
-    const page = await session.newPage();
-    assert.deepEqual(
-      await page.evaluate(`[typeof speechSynthesis,typeof trustedTypes,
-        speechSynthesis===globalThis.speechSynthesis,trustedTypes===window.trustedTypes]`),
-      ['undefined', 'undefined', true, true],
-    );
-  } finally {
-    await session.close();
-  }
-});
-
 test('window handler family reuses ordinary DOM dispatch and supports clearing', async () => {
   const session = await createSession();
   try {

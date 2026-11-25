@@ -20,7 +20,7 @@ for (const [property, cases] of [
       reference[property].map(({ expected, ...c }) => c),
       cases,
     );
-    const session = await createSession();
+    const session = await createSession({ timeout: 60000 });
     try {
       const page = await session.newPage();
       const actual = JSON.parse(

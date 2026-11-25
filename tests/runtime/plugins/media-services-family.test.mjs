@@ -45,7 +45,7 @@ test('MediaStream supplies stable identity and legacy calls without tracks or ca
     await evaluate(
       `['MediaStream','SourceBuffer','SpeechSynthesisUtterance','speechSynthesis'].map(n=>typeof globalThis[n])`,
     ),
-    ['function', 'function', 'function', 'undefined'],
+    ['undefined', 'undefined', 'undefined', 'undefined'],
   );
 });
 

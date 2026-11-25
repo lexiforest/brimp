@@ -216,10 +216,6 @@ __defineEventHandlers(Window.prototype, [
 __defineEventHandlers(Window.prototype, __bodyWindowEventTypes);
 __defineEventHandlers(HTMLBodyElement.prototype, __bodyWindowEventTypes, true);
 __defineEventHandlers(HTMLFrameSetElement.prototype, __bodyWindowEventTypes, true);
-// The names the core modules define, before plugins add theirs. The IDL surface
-// compares the browser's window against the captured one and must leave a
-// plugin's globals alone.
-__idlCoreGlobalNames = Object.getOwnPropertyNames(globalThis);
 globalThis.NodeFilter = NodeFilter;
 globalThis.TreeWalker = TreeWalker;
 globalThis.NodeIterator = NodeIterator;
