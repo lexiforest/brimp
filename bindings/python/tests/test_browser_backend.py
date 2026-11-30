@@ -182,6 +182,10 @@ def test_document_identity_redirects_and_popup_ownership(engine_options, backend
         assert child in session.pages
         assert child.evaluate("document.title") == "caf\xe9"
         child.close()
+        assert child not in session.pages
+        # WebKit closes the host page immediately, then notifies the opener's
+        # content process on a subsequent run-loop turn.
+        page.wait_for_function("child.closed", timeout=10)
         assert page.evaluate("child.closed") is True
         destination = backend_server.replace("127.0.0.1", "localhost") + "/page"
         page.get(destination)
