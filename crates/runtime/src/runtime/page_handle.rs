@@ -126,6 +126,7 @@ impl PageHandle {
             20,
             Default::default(),
             None,
+            None,
         )
     }
 
@@ -141,6 +142,7 @@ impl PageHandle {
         allow_redirects: bool,
         max_redirects: usize,
         proxy_options: crate::network::ProxyOptions,
+        impersonation: Option<String>,
         wait_until: Option<super::NavigationWait>,
     ) -> Result<NavigationResponse, AutomationError> {
         let method = http::Method::from_bytes(method.as_ref().as_bytes()).map_err(|error| {
@@ -161,6 +163,7 @@ impl PageHandle {
                 allow_redirects,
                 max_redirects,
                 proxy_options,
+                impersonation,
                 wait_until,
                 response,
             }
@@ -429,6 +432,7 @@ enum Command {
         allow_redirects: bool,
         max_redirects: usize,
         proxy_options: crate::network::ProxyOptions,
+        impersonation: Option<String>,
         wait_until: Option<super::NavigationWait>,
         response: mpsc::SyncSender<Result<NavigationResponse, AutomationError>>,
     },
@@ -595,6 +599,7 @@ fn run_page(
                 allow_redirects,
                 max_redirects,
                 proxy_options,
+                impersonation,
                 wait_until,
                 response,
             } => {
@@ -606,6 +611,7 @@ fn run_page(
                 request.headers = headers;
                 request.body = body;
                 request.proxy_options = proxy_options;
+                request.impersonation = impersonation.filter(|target| !target.is_empty());
                 let started = Instant::now();
                 page.set_script_execution_deadline(timeout);
                 let session_cancel = page.cancellation.clone();

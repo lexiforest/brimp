@@ -13,7 +13,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-JSC_VERSION = "webkit-v-27.2.post7"
+JSC_VERSION = "webkit-v-27.2.post11"
 JSC_ASSET_VERSION = JSC_VERSION.removeprefix("webkit-v-")
 JSC_BASE_URL = f"https://github.com/lexiforest/brimp-webkit/releases/download/{JSC_VERSION}"
 CURL_VERSION = "v2.3.2"
@@ -43,7 +43,7 @@ TARGETS = {
     "x86_64-unknown-linux-gnu": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.x86_64-linux-gnu.tar.gz",
-            "9eedb85f2a452e870c04627ba52439f056cfab086d7feb374e61bad0724e113b",
+            "161cf938be4c44fd733fb970451e5c6fec951156fdb95acab7ff3f6321c3259f",
             JSC_BASE_URL,
         ),
         Asset(
@@ -55,7 +55,7 @@ TARGETS = {
     "aarch64-unknown-linux-gnu": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.aarch64-linux-gnu.tar.gz",
-            "c29fab5b4101b9b6a2f0029ed3630f08993740c23138df2897c285347540cf8a",
+            "038e4399f99df1d448a73564ec5b715490e1b83f90af73bdce3509723e8c57c3",
             JSC_BASE_URL,
         ),
         Asset(
@@ -67,7 +67,7 @@ TARGETS = {
     "aarch64-apple-darwin": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.arm64-macos.tar.gz",
-            "60e7277e7f1344189e554d885c8fb8fbc8ee826d6fbedcb488d3932458c22d85",
+            "f03150eb99319b04dd28b6d3e86628dcb2f040386b91811a0b037dd7a025db35",
             JSC_BASE_URL,
         ),
         Asset(
@@ -79,7 +79,7 @@ TARGETS = {
     "x86_64-pc-windows-msvc": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.x86_64-win32.tar.gz",
-            "7f3da8579115b6b179fc1a592c182ad09717b0e945f6bce94e6953c135bc28a0",
+            "27d162af03de817c0cccdf9ec46925e974f47db622a8c1617a605a8ee0cfaea5",
             JSC_BASE_URL,
         ),
         Asset(

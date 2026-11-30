@@ -187,15 +187,30 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     configuration.applicationNameForUserAgent = @"Version/27.2 Safari/605.1.15";
     configuration.preferences._navigatorWebDriverActivePolicy = _WKNavigatorWebDriverActivePolicyDisabled;
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = YES;
-    WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 720) configuration:configuration];
+    // Size the page like a normal browser window on this display instead of
+    // the common 1280x720 automation default.
+    NSRect visible = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame : NSMakeRect(0, 0, 1280, 720);
+    CGFloat width = MIN(1440.0, MAX(1024.0, NSWidth(visible) - 120.0));
+    CGFloat height = MIN(900.0, MAX(640.0, NSHeight(visible) - 100.0));
+    WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height) configuration:configuration];
     page.navigationDelegate = self;
     page.UIDelegate = self;
     page.inspectable = YES;
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:page.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    page._windowOcclusionDetectionEnabled = NO;
+    // A visible window with a small empty chrome band keeps outerHeight above
+    // innerHeight without a title bar shifting automation input coordinates.
+    CGFloat chrome = 32.0;
+    NSRect content = NSMakeRect(0, 0, width, height + chrome);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:content styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
     window.alphaValue = 0;
     window.ignoresMouseEvents = YES;
-    window.contentView = page;
+    NSView *container = [[NSView alloc] initWithFrame:content];
+    page.frame = NSMakeRect(0, 0, width, height);
+    [container addSubview:page];
+    window.contentView = container;
+    [window setFrameOrigin:NSMakePoint(NSMidX(visible) - width / 2, NSMidY(visible) - content.size.height / 2)];
+    [window orderFrontRegardless];
     NSString *handle = [_automation _registerWebView:page];
     _pages[handle] = page;
     _windows[handle] = window;

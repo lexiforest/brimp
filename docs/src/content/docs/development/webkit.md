@@ -23,6 +23,9 @@ Automation connection and byte-preserving Inspector response access. The
 Automation connection explicitly opts into Inspector access; it opens no port.
 `tools/webkit/local-automation.patch` records that final commit for review or
 replay on its parent, `2cb482246e0f7294d1489e026e6f5c6ed2135ec3`.
+The pinned revision also includes the WebKitSettings change from commit
+`2742d07f6183`, which lets the GTK host hide `navigator.webdriver` while
+keeping the automation page flag.
 
 From the Brimp repository root, using the adjacent checkout:
 
@@ -78,11 +81,21 @@ host so Brimp owns its process lifetime. GTK, font and other SDK system
 dependencies must also be installed; this development launcher is not a
 self-contained distribution.
 
-Run applications as a normal user with a display and a D-Bus session. For a
-headless machine, wrap the application in `dbus-run-session -- xvfb-run -a` and
-provide a private, user-owned `XDG_RUNTIME_DIR`. The host retains WebKit's
-process sandbox. Its Automation and Inspector connection uses inherited pipes
-and does not open a debugging port.
+Run applications as a normal user. On a desktop the host uses the existing
+display and D-Bus session. On a headless machine with `xvfb` and `dbus-daemon`
+installed, Brimp starts a private Xvfb display, session bus and
+`XDG_RUNTIME_DIR` automatically and removes them when the last session closes.
+Concurrent sessions in one process share these helpers. Xvfb selects an unused
+display and reports when it is ready; no `xvfb-run` wrapper is needed. The
+application's environment is unchanged, and startup failures clean up any
+helpers already started. Missing executables produce an installation hint.
+Set `BRIMP_WEBKIT_HEADLESS=off` to require an existing display/bus, or
+`require` to force private ones. `BRIMP_WEBKIT_XVFB` and
+`BRIMP_WEBKIT_DBUS_DAEMON` select helper executables;
+`BRIMP_WEBKIT_XVFB_SCREEN` overrides the default `1280x1024x24` screen.
+The host retains WebKit's process sandbox. Its
+Automation and Inspector connection uses inherited pipes and does not open a
+debugging port.
 
 ## Select WebKit
 
@@ -120,11 +133,19 @@ Each session
 owns a helper and an ephemeral WebKit data store. Pages within a session share
 cookies and browser storage.
 
+The host presents the Safari application token, hides
+`navigator.webdriver` (the Cocoa policy on macOS and
+`WebKitSettings:navigator-webdriver-enabled` on GTK), and uses a screen-sized
+visible window rather than the common 1280x720 hidden-rectangle default.
+
 WebKit sessions default to an empty plugin list. Runtime subsystem plugins,
 profiles, identity overrides, logical clocks, diagnostics and persistent
 runtime storage are rejected. WebKit uses its own network stack; curl proxy and
-fingerprint settings do not configure it. The Linux SDK currently selects
-curl-impersonate's `safari270` profile at engine build time.
+fingerprint settings do not configure it. The `impersonate` session option is
+forwarded to the Linux host as `WEBKIT_CURL_IMPERSONATE`, so the WebKit network
+process uses that curl-impersonate profile instead of the `safari270` default.
+macOS WebKit owns its transport and ignores the option. Per-request presets are
+rejected because the WebKit transport belongs to the page.
 
 The initial adapter covers navigation, response snapshots, evaluation and
 handles, selectors and locators, waits, native mouse/keyboard input, page events,
@@ -160,13 +181,15 @@ Without the environment variable, WebKit cases are skipped. A configured but
 broken helper fails the tests.
 
 On Linux, after building the bindings and configuring their native SDK
-environment, run both suites with the display/session setup included:
+environment, run both suites with automatic display/session startup:
 
 ```sh
 bash tools/webkit/test-linux.sh target/webkit/brimp-webkit
 ```
 
 Set `PYTHON` if the pytest environment uses a different Python executable.
+The runner clears the inherited display and session environment so the tests
+exercise Brimp's bootstrap, including concurrent sessions and helper cleanup.
 The engine's separate `Tools/Scripts/linux-webkit/test.sh` verifies the HTTP,
 TLS, HTTP/2, proxy and WebSocket transport against the installed SDK. Both
 levels of tests are needed: an engine build alone does not validate Brimp's

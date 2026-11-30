@@ -79,8 +79,23 @@ impl Session {
             return unsupported("curl proxy options");
         }
         crate::runtime::routes::parse_headers(options.headers.clone())?;
+        let impersonation = options
+            .impersonation
+            .clone()
+            .filter(|target| !target.is_empty());
+        // macOS WebKit owns its transport and ignores the option entirely.
+        if cfg!(target_os = "linux")
+            && let Some(target) = &impersonation
+        {
+            brimp_net::Client::new(brimp_net::Config {
+                impersonation_target: target.clone(),
+                ..Default::default()
+            })
+            .check_profile()
+            .map_err(|error| AutomationError::InvalidInput(error.to_string()))?;
+        }
         let session = Arc::new(Self {
-            transport: Transport::launch(executable)?,
+            transport: Transport::launch(executable, impersonation.as_deref())?,
             options,
             pages: Mutex::new(HashMap::new()),
         });
@@ -707,6 +722,15 @@ impl Page {
             return Err(AutomationError::InvalidInput(format!(
                 "{method} navigation cannot have a body"
             )));
+        }
+        if options
+            .impersonation
+            .as_deref()
+            .is_some_and(|target| !target.is_empty())
+        {
+            return unsupported(
+                "per-request impersonation; WebKit uses the session transport profile",
+            );
         }
         if !options.allow_redirects
             || options.max_redirects != 20

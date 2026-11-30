@@ -142,6 +142,10 @@ fn run(cli: Cli) -> Result<()> {
             let result = (|| {
                 let session = Session::new(SessionOptions {
                     profile: profile(options.profile.as_deref())?,
+                    impersonation: options
+                        .impersonate
+                        .clone()
+                        .filter(|target| !target.is_empty()),
                     timeout: options.timeout,
                     deadline: Some(budget.deadline),
                     cancellation: budget.cancellation.clone(),
@@ -490,6 +494,10 @@ fn execute(
     let result = (|| {
         let session = Session::new(SessionOptions {
             storage_path: None,
+            impersonation: options
+                .impersonate
+                .clone()
+                .filter(|target| !target.is_empty()),
             profile,
             deadline: Some(budget.deadline),
             cancellation: budget.cancellation.clone(),

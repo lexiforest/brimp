@@ -50,6 +50,9 @@ impl IdentityOptions {
 #[derive(Clone, Debug)]
 pub struct SessionOptions {
     pub profile: Option<crate::profile::BrowserProfile>,
+    /// Transport impersonation preset for the whole session. Overrides the
+    /// profile's `network.impersonation`; empty strings are ignored.
+    pub impersonation: Option<String>,
     /// Optional file for origin localStorage, CacheStorage and IndexedDB.
     pub storage_path: Option<std::path::PathBuf>,
     /// Optional wall-clock deadline shared by every operation in this session.
@@ -70,6 +73,7 @@ impl Default for SessionOptions {
     fn default() -> Self {
         Self {
             profile: None,
+            impersonation: None,
             storage_path: None,
             deadline: None,
             cancellation: CancellationToken::new(),
@@ -90,6 +94,9 @@ pub struct RequestOptions {
     pub wait_until: Option<crate::runtime::NavigationWait>,
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
+    /// Per-request transport impersonation preset. The Rust engine applies it;
+    /// the WebKit backend rejects it because its transport belongs to the page.
+    pub impersonation: Option<String>,
     /// None inherits the session deadline; zero disables it.
     pub timeout: Option<Duration>,
     pub allow_redirects: bool,
@@ -104,6 +111,7 @@ impl Default for RequestOptions {
             wait_until: None,
             headers: Vec::new(),
             body: None,
+            impersonation: None,
             timeout: None,
             allow_redirects: true,
             max_redirects: 20,

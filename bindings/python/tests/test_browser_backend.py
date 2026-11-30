@@ -5,6 +5,7 @@ import base64
 import os
 import shlex
 import signal
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -97,6 +98,10 @@ def test_navigation_bytes_scripts_input_and_cookies(engine_options, backend_serv
         assert page.evaluate("document.querySelector('#field').value") == "hello"
         page.locator("#go").click()
         assert page.evaluate("clicked") is True
+        assert page.evaluate("navigator.webdriver") is False
+        if engine_options["engine"] == "webkit" and sys.platform == "darwin":
+            assert page.evaluate("outerHeight > innerHeight") is True
+            assert page.evaluate("document.visibilityState") == "visible"
         assert any(cookie["name"] == "server_cookie" for cookie in session.cookies)
         session.set_cookie(backend_server, "shared", "yes")
         other = session.new_page()

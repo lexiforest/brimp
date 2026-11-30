@@ -46,6 +46,8 @@ pub(crate) struct CurlTransfer {
     request_body: Option<Vec<u8>>,
     method: Method,
     method_string: Option<CString>,
+    impersonation_target: String,
+    handle_pool_key: String,
     config: Config,
     response_status: Option<StatusCode>,
     response_headers: HeaderMap,
@@ -73,6 +75,19 @@ impl CurlTransfer {
     ) -> Result<Self, Error> {
         let (mut parts, request_body) = request.into_parts();
         let supplied_headers = parts.headers.clone();
+        let request_target = parts
+            .extensions
+            .remove::<crate::ImpersonationTarget>()
+            .map(|target| target.0);
+        // A per-request preset replaces both the client preset and an explicit
+        // fingerprint: they describe the same transport and cannot be combined.
+        let named_fingerprint = if request_target.is_some() {
+            None
+        } else {
+            named_fingerprint
+        };
+        let impersonation_target =
+            request_target.unwrap_or_else(|| config.impersonation_target.clone());
         if transfer_default_headers(&config, named_fingerprint) {
             fingerprint::add_default_headers(
                 named_fingerprint.expect("custom fingerprint is present"),
@@ -86,13 +101,19 @@ impl CurlTransfer {
             .extensions
             .remove::<crate::Credentials>()
             .unwrap_or_default();
-        let request_headers = prepare_request_headers(
-            parts.headers,
-            &config.impersonation_target,
-            is_navigation,
-            named_fingerprint.and_then(fingerprint::header_order),
-        );
-        let request_headers = ordered.map(|headers| headers.0).unwrap_or(request_headers);
+        let family = named_fingerprint
+            .map(|fingerprint| fingerprint::family_for_target(&fingerprint.client))
+            .unwrap_or_else(|| fingerprint::family_for_target(&impersonation_target));
+        let custom_header_order = named_fingerprint.and_then(fingerprint::header_order);
+        let request_headers = match ordered {
+            Some(ordered) => {
+                let mut headers = ordered.0;
+                apply_family_headers(&mut headers, family);
+                sort_request_headers(&mut headers, family, custom_header_order);
+                headers
+            }
+            None => prepare_request_headers(parts.headers, family, custom_header_order),
+        };
         let request_url_string = parts.uri.to_string();
         if trace_enabled() {
             let client_hints = request_headers
@@ -113,7 +134,14 @@ impl CurlTransfer {
         }
         let request_url = CString::new(request_url_string.as_str())
             .map_err(|error| Error::InvalidRequest(error.to_string()))?;
-        let handle = handle_pool.acquire()?;
+        // Fingerprints and presets describe different transports even when their
+        // target strings coincide, so their connections must never be reused.
+        let handle_pool_key = if named_fingerprint.is_some() {
+            "fingerprint".to_string()
+        } else {
+            format!("target:{impersonation_target}")
+        };
+        let handle = handle_pool.acquire(&handle_pool_key)?;
         let mut transfer = Self {
             metadata: Default::default(),
             auth,
@@ -127,6 +155,8 @@ impl CurlTransfer {
             request_body,
             method: parts.method,
             method_string: None,
+            impersonation_target,
+            handle_pool_key,
             config,
             response_status: None,
             response_headers: HeaderMap::new(),
@@ -152,7 +182,7 @@ impl CurlTransfer {
                 &supplied_headers,
             )?;
         } else {
-            let target = CString::new(transfer.config.impersonation_target.as_str())
+            let target = CString::new(transfer.impersonation_target.as_str())
                 .map_err(|error| Error::Initialization(error.to_string()))?;
             let result = unsafe {
                 curl_easy_impersonate(
@@ -167,7 +197,7 @@ impl CurlTransfer {
                     code: result,
                     message: format!(
                         "libcurl-impersonate could not select `{}`: {message}",
-                        transfer.config.impersonation_target
+                        transfer.impersonation_target
                     ),
                 });
             }
@@ -692,8 +722,7 @@ fn display_curl_string(value: *mut c_char) -> String {
 /// reproduced before the list is handed to libcurl.
 fn prepare_request_headers(
     headers: HeaderMap,
-    target: &str,
-    is_navigation: bool,
+    family: fingerprint::Family,
     custom_header_order: Option<&str>,
 ) -> Vec<(HeaderName, HeaderValue)> {
     let mut headers = headers
@@ -701,24 +730,48 @@ fn prepare_request_headers(
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect::<Vec<_>>();
 
-    if target.starts_with("firefox") {
-        headers.retain(|(name, _)| !name.as_str().starts_with("sec-ch-"));
-        if !headers.iter().any(|(name, _)| name == "te") {
-            headers.push((
-                HeaderName::from_static("te"),
-                HeaderValue::from_static("trailers"),
-            ));
-        }
-        headers.sort_by_key(|(name, _)| {
-            custom_header_order
-                .map(|order| header_rank(order, name))
-                .unwrap_or_else(|| firefox_request_header_rank(name))
-        });
-    } else if target.starts_with("chrome") {
-        headers.sort_by_key(|(name, _)| chrome_request_header_rank(name, is_navigation));
-    }
-
+    apply_family_headers(&mut headers, family);
+    sort_request_headers(&mut headers, family, custom_header_order);
     headers
+}
+
+/// Orders known headers for the target family. Explicit fingerprint orders win.
+/// Unknown headers keep their relative order at the end.
+fn sort_request_headers(
+    headers: &mut [(HeaderName, HeaderValue)],
+    family: fingerprint::Family,
+    custom_header_order: Option<&str>,
+) {
+    if family == fingerprint::Family::Other && custom_header_order.is_none() {
+        return;
+    }
+    let rank = |name: &HeaderName| {
+        if let Some(order) = custom_header_order {
+            return header_rank(order, name);
+        }
+        match family {
+            fingerprint::Family::Chromium => chrome_request_header_rank(name),
+            fingerprint::Family::Firefox => firefox_request_header_rank(name),
+            fingerprint::Family::WebKit => safari_request_header_rank(name),
+            fingerprint::Family::Other => 0,
+        }
+    };
+    headers.sort_by_key(|(name, _)| rank(name));
+}
+
+/// Applies header omissions and additions owned by the selected browser family.
+/// Callers may supply their own order, but client hints and Firefox's `te`
+/// header must match the transport family rather than the JavaScript identity.
+fn apply_family_headers(headers: &mut Vec<(HeaderName, HeaderValue)>, family: fingerprint::Family) {
+    if family != fingerprint::Family::Chromium {
+        headers.retain(|(name, _)| !name.as_str().starts_with("sec-ch-"));
+    }
+    if family == fingerprint::Family::Firefox && !headers.iter().any(|(name, _)| name == "te") {
+        headers.push((
+            HeaderName::from_static("te"),
+            HeaderValue::from_static("trailers"),
+        ));
+    }
 }
 
 fn transfer_default_headers(config: &Config, profile: Option<&fingerprint::Fingerprint>) -> bool {
@@ -735,48 +788,30 @@ fn header_rank(order: &str, name: &HeaderName) -> usize {
 
 /// Orders custom headers like Chromium before handing them to libcurl. Supplying
 /// `CURLOPT_HTTPHEADER` replaces curl-impersonate's default header list, so the
-/// order must be restored here as part of the HTTP/2 fingerprint.
-fn chrome_request_header_rank(name: &HeaderName, is_navigation: bool) -> usize {
-    let name = name.as_str();
-    let order: &[&str] = if is_navigation {
-        &[
-            "sec-ch-ua",
-            "sec-ch-ua-mobile",
-            "sec-ch-ua-platform",
-            "upgrade-insecure-requests",
-            "user-agent",
-            "accept",
-            "sec-fetch-site",
-            "sec-fetch-mode",
-            "sec-fetch-user",
-            "sec-fetch-dest",
-            "referer",
-            "accept-encoding",
-            "accept-language",
-            "priority",
-            "cookie",
-        ]
-    } else {
-        &[
-            "sec-ch-ua-platform",
-            "user-agent",
-            "sec-ch-ua",
-            "sec-ch-ua-mobile",
-            "accept",
-            "sec-fetch-site",
-            "sec-fetch-mode",
-            "sec-fetch-dest",
-            "referer",
-            "accept-encoding",
-            "accept-language",
-            "priority",
-            "cookie",
-        ]
-    };
-    order
+/// order must be restored here as part of the HTTP/2 fingerprint. Navigation-only
+/// fields simply do not appear on subresource requests.
+fn chrome_request_header_rank(name: &HeaderName) -> usize {
+    const ORDER: &[&str] = &[
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+        "upgrade-insecure-requests",
+        "user-agent",
+        "accept",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "sec-fetch-user",
+        "sec-fetch-dest",
+        "referer",
+        "accept-encoding",
+        "accept-language",
+        "priority",
+        "cookie",
+    ];
+    ORDER
         .iter()
-        .position(|candidate| *candidate == name)
-        .unwrap_or(order.len())
+        .position(|candidate| *candidate == name.as_str())
+        .unwrap_or(ORDER.len())
 }
 
 fn firefox_request_header_rank(name: &HeaderName) -> usize {
@@ -792,10 +827,31 @@ fn firefox_request_header_rank(name: &HeaderName) -> usize {
         "sec-fetch-user",
         "referer",
         "origin",
-        "accept-encoding",
-        "accept-language",
         "priority",
         "te",
+        "cookie",
+    ];
+    ORDER
+        .iter()
+        .position(|candidate| *candidate == name.as_str())
+        .unwrap_or(ORDER.len())
+}
+
+/// Safari sends the fetch destination first, then the user agent and accepted
+/// document types. This follows curl-impersonate's `safari270` header order.
+fn safari_request_header_rank(name: &HeaderName) -> usize {
+    const ORDER: &[&str] = &[
+        "sec-fetch-dest",
+        "user-agent",
+        "accept",
+        "referer",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "accept-language",
+        "priority",
+        "accept-encoding",
+        "upgrade-insecure-requests",
+        "sec-fetch-user",
         "cookie",
     ];
     ORDER
@@ -811,7 +867,7 @@ impl Drop for CurlTransfer {
                 curl_slist_free_all(self.request_headers);
             }
         }
-        self.handle_pool.release(self.handle);
+        self.handle_pool.release(self.handle, &self.handle_pool_key);
     }
 }
 
@@ -870,10 +926,11 @@ extern "C" fn write_header(
 mod tests {
     use http::{HeaderMap, HeaderValue, header::HeaderName};
 
-    use super::{chrome_request_header_rank, prepare_request_headers};
+    use super::{apply_family_headers, chrome_request_header_rank, prepare_request_headers};
+    use crate::fingerprint::Family;
 
     #[test]
-    fn chrome_navigation_headers_follow_profile_order() {
+    fn chrome_headers_follow_profile_order() {
         let names = [
             "accept-language",
             "sec-fetch-dest",
@@ -884,7 +941,7 @@ mod tests {
         ];
         let mut headers = names.map(HeaderName::from_static);
 
-        headers.sort_by_key(|name| chrome_request_header_rank(name, true));
+        headers.sort_by_key(chrome_request_header_rank);
 
         assert_eq!(
             headers.map(|name| name.as_str().to_owned()),
@@ -901,10 +958,14 @@ mod tests {
     }
 
     #[test]
-    fn chrome_subresource_order_places_platform_first() {
+    fn chrome_subresource_order_keeps_client_hints_first() {
         assert!(
-            chrome_request_header_rank(&HeaderName::from_static("sec-ch-ua-platform"), false)
-                < chrome_request_header_rank(&HeaderName::from_static("user-agent"), false)
+            chrome_request_header_rank(&HeaderName::from_static("sec-ch-ua"))
+                < chrome_request_header_rank(&HeaderName::from_static("user-agent"))
+        );
+        assert!(
+            chrome_request_header_rank(&HeaderName::from_static("sec-ch-ua-platform"))
+                < chrome_request_header_rank(&HeaderName::from_static("accept"))
         );
     }
 
@@ -916,7 +977,7 @@ mod tests {
         input.insert("sec-ch-ua-mobile", HeaderValue::from_static("?0"));
         input.insert("user-agent", HeaderValue::from_static("Firefox"));
 
-        let headers = prepare_request_headers(input, "firefox147", true, None);
+        let headers = prepare_request_headers(input, Family::Firefox, None);
         let names = headers
             .iter()
             .map(|(name, _)| name.as_str())
@@ -937,8 +998,7 @@ mod tests {
 
         let headers = prepare_request_headers(
             input,
-            "firefox_152_macos_26.0",
-            true,
+            Family::Firefox,
             Some("upgrade-insecure-requests,user-agent,accept,sec-fetch-dest,accept-language,te"),
         );
         let names = headers
@@ -957,5 +1017,87 @@ mod tests {
                 "te"
             ]
         );
+    }
+
+    #[test]
+    fn edge_targets_use_chromium_header_order() {
+        let mut input = HeaderMap::new();
+        input.insert("accept-language", HeaderValue::from_static("en-US"));
+        input.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+        input.insert("accept", HeaderValue::from_static("text/html"));
+        input.insert("user-agent", HeaderValue::from_static("Edge"));
+
+        let headers = prepare_request_headers(input, Family::Chromium, None);
+        let names = headers
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            names,
+            ["user-agent", "accept", "sec-fetch-dest", "accept-language"]
+        );
+    }
+
+    #[test]
+    fn safari_targets_drop_client_hints_and_order_document_headers() {
+        let mut input = HeaderMap::new();
+        input.insert("user-agent", HeaderValue::from_static("Safari"));
+        input.insert("accept-language", HeaderValue::from_static("en-US"));
+        input.insert("sec-ch-ua", HeaderValue::from_static("Chromium"));
+        input.insert("accept", HeaderValue::from_static("text/html"));
+        input.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+
+        let headers = prepare_request_headers(input, Family::WebKit, None);
+        let names = headers
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            names,
+            ["sec-fetch-dest", "user-agent", "accept", "accept-language"]
+        );
+    }
+
+    #[test]
+    fn explicit_order_still_applies_family_omissions_and_additions() {
+        let mut headers = vec![
+            (
+                HeaderName::from_static("sec-ch-ua"),
+                HeaderValue::from_static("x"),
+            ),
+            (
+                HeaderName::from_static("user-agent"),
+                HeaderValue::from_static("Firefox"),
+            ),
+            (
+                HeaderName::from_static("accept"),
+                HeaderValue::from_static("text/html"),
+            ),
+        ];
+        apply_family_headers(&mut headers, Family::Firefox);
+        assert_eq!(
+            headers
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["user-agent", "accept", "te"]
+        );
+    }
+
+    #[test]
+    fn tor_targets_follow_the_firefox_shape() {
+        let mut input = HeaderMap::new();
+        input.insert("sec-ch-ua", HeaderValue::from_static("Chromium"));
+        input.insert("user-agent", HeaderValue::from_static("Firefox"));
+
+        let headers = prepare_request_headers(input, Family::Firefox, None);
+        let names = headers
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+
+        assert_eq!(names, ["user-agent", "te"]);
     }
 }

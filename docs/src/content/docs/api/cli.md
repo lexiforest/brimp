@@ -180,6 +180,9 @@ Options:
       --profile <PROFILE>
           Load a validated browser profile JSON file
 
+      --impersonate <IMPERSONATE>
+          libcurl-impersonate transport preset (for example chrome150)
+
       --proxy <PROXY>
           HTTP, HTTPS or SOCKS5 proxy URL
 
@@ -273,6 +276,9 @@ Options:
 
       --profile <PROFILE>
           Load a validated browser profile JSON file
+
+      --impersonate <IMPERSONATE>
+          libcurl-impersonate transport preset (for example chrome150)
 
       --user-agent <USER_AGENT>
           Override the browser user agent; cannot accompany a profile file
@@ -484,6 +490,9 @@ Options:
 
       --profile <PROFILE>
           Load a validated browser profile JSON file
+
+      --impersonate <IMPERSONATE>
+          libcurl-impersonate transport preset (for example chrome150)
 
       --user-agent <USER_AGENT>
           Override the browser user agent; cannot accompany a profile file

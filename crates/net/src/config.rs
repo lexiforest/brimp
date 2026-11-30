@@ -212,3 +212,10 @@ pub struct Credential {
 /// Explicit wire header order, including repeated fields, through request extensions.
 #[derive(Clone, Debug)]
 pub struct OrderedHeaders(pub Vec<(http::HeaderName, http::HeaderValue)>);
+
+/// Per-request libcurl-impersonate profile that overrides [`Config::impersonation_target`].
+///
+/// When present it also replaces [`Config::fingerprint`] for that request, because a
+/// preset and an explicit fingerprint describe the same transport.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImpersonationTarget(pub String);

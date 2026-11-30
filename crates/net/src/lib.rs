@@ -78,8 +78,8 @@ mod transfer;
 pub use body::Body;
 pub use client::Client;
 pub use config::{
-    Config, Credential, Credentials, OrderedHeaders, Proxy, ProxyKind, ProxyParseError,
-    RedirectPolicy,
+    Config, Credential, Credentials, ImpersonationTarget, OrderedHeaders, Proxy, ProxyKind,
+    ProxyParseError, RedirectPolicy,
 };
 pub use error::{Error, Result};
 pub use response::{CollectedResponse, TransferInfo, TransferMetadata};

@@ -47,12 +47,20 @@ fn transport_target_follows_the_user_agent_family_unless_set() {
     assert_eq!(firefox.network_profile(), "firefox147");
     let safari = BrowserProfile::default();
     assert_eq!(safari.network_profile(), "safari270");
-    // An explicit choice wins, so deliberate mismatch experiments stay possible.
+    // An explicit version pin must stay in the user agent's browser family.
     let explicit = BrowserProfile::from_json(
-        r#"{"values":{"identity":{"user_agent":"Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"},"network":{"impersonation":"safari270"}}}"#,
+        r#"{"values":{"identity":{"user_agent":"Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"},"network":{"impersonation":"chrome150"}}}"#,
     )
     .unwrap();
-    assert_eq!(explicit.network_profile(), "safari270");
+    assert_eq!(explicit.network_profile(), "chrome150");
+    let error = BrowserProfile::from_json(
+        r#"{"values":{"identity":{"user_agent":"Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"},"network":{"impersonation":"safari270"}}}"#,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("does not match user agent"),
+        "{error}"
+    );
 }
 
 #[test]

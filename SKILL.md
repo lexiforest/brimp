@@ -77,6 +77,10 @@ on Windows). Install with that environment's interpreter:
 python -m pip install brimp
 ```
 
+On Linux, install `xvfb` and `dbus` first. When no display or session bus is
+present, Brimp starts a private headless display and D-Bus session
+automatically; `BRIMP_WEBKIT_HEADLESS=off` disables that bootstrap.
+
 Verify using the same interpreter:
 
 ```python

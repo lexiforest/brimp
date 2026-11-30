@@ -76,9 +76,11 @@ pub fn create_native_session(
     storage_path: Option<String>,
     engine: String,
     executable_path: Option<String>,
+    impersonation: Option<String>,
 ) -> Result<AsyncTask<plugins::CreateSession>> {
     let mut options = SessionOptions {
         storage_path: storage_path.map(Into::into),
+        impersonation: impersonation.filter(|target| !target.is_empty()),
         clock: serde_json::from_value(clock).map_err(|e| Error::from_reason(e.to_string()))?,
         diagnostics: serde_json::from_value(diagnostics)
             .map_err(|e| Error::from_reason(e.to_string()))?,
@@ -339,6 +341,7 @@ impl NativePageBinding {
         max_redirects: u32,
         cancellation: &NativeCancellation,
         wait_until: Option<String>,
+        impersonation: Option<String>,
     ) -> Result<NativeResponse> {
         let page = self.inner.clone();
         let options = RequestOptions {
@@ -351,6 +354,7 @@ impl NativePageBinding {
             timeout: timeout.map(duration).transpose()?,
             allow_redirects,
             max_redirects: max_redirects as usize,
+            impersonation: impersonation.filter(|target| !target.is_empty()),
             cancellation: cancellation.inner.clone(),
             proxy_options: Default::default(),
         };
@@ -375,6 +379,7 @@ impl NativePageBinding {
         allow_redirects: bool,
         max_redirects: u32,
         cancellation: &NativeCancellation,
+        impersonation: Option<String>,
     ) -> Result<NativeStream> {
         let options = RequestOptions {
             wait_until: None,
@@ -383,6 +388,7 @@ impl NativePageBinding {
             timeout: timeout.map(duration).transpose()?,
             allow_redirects,
             max_redirects: max_redirects as usize,
+            impersonation: impersonation.filter(|target| !target.is_empty()),
             cancellation: cancellation.inner.clone(),
             proxy_options: Default::default(),
         };

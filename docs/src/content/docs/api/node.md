@@ -26,6 +26,11 @@ for plugin functions, ownership and WebAssembly loading.
 `page.profileContract()` and `page.profileReport()` describe the loaded interface definitions and report
 defaulted values and capture provenance. See [browser capture profiles](/guides/profiles/).
 
+Pass `impersonate` to `createSession` or to `page.request()`/`page.stream()`
+options to select a transport preset. The preset must match the configured
+user-agent family. See
+[transport presets](/guides/profiles/#transport-presets).
+
 ## Saved HTML
 
 `page.loadHtml(html, url = 'about:blank')` installs `url` before parsing and

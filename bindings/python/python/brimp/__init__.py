@@ -139,6 +139,9 @@ class Session(_Requests):
     both attributes can be changed before subsequent requests.
     proxy or proxies sets default proxy routing; proxy_auth supplies credentials.
     trust_env controls environment proxies. proxy="" forces direct connections.
+    impersonate selects a libcurl-impersonate preset for the session transport
+    (for example "chrome150"); it must match the configured user agent family.
+    "" inherits the profile value. WebKit applies it on Linux and ignores it on macOS.
     """
 
     def __init__(
@@ -158,6 +161,7 @@ class Session(_Requests):
         languages=None,
         platform=None,
         profile=None,
+        impersonate=None,
         time_mode="system",
         time_origin=None,
         diagnostics=None,
@@ -216,6 +220,7 @@ class Session(_Requests):
                 _json.dumps(_proxy_options(proxy, proxies, proxy_auth, trust_env)),
                 engine,
                 None if executable_path is None else str(executable_path),
+                None if impersonate is None else str(impersonate),
             )
         except BaseException:
             self._dispose_plugins()
@@ -645,11 +650,13 @@ class Page(Automation, _Requests, _HTTPResult):
         proxies=None,
         proxy_auth=None,
         trust_env=None,
+        impersonate=None,
     ):
         """Stream response bytes without replacing the DOM. Close abandoned streams.
 
         Body arguments follow request(): json, content, data or standalone body.
         Uploads are buffered; file-like, iterable and multipart uploads are unsupported.
+        impersonate overrides the Rust engine transport preset for this request.
         """
         url = self._request_url(url, params, quote)
         pairs = _headers(headers)
@@ -678,6 +685,7 @@ class Page(Automation, _Requests, _HTTPResult):
                 allow_redirects,
                 max_redirects,
                 _json.dumps(_proxy_options(proxy, proxies, proxy_auth, trust_env)),
+                None if impersonate is None else str(impersonate),
             ),
             self,
         )
@@ -703,6 +711,7 @@ class Page(Automation, _Requests, _HTTPResult):
         proxy_auth=None,
         trust_env=None,
         wait_until=None,
+        impersonate=None,
     ):
         """Navigate this page and return it with a new response snapshot.
 
@@ -719,6 +728,8 @@ class Page(Automation, _Requests, _HTTPResult):
         quote=False disables automatic URL quoting.
         Proxy overrides apply to this navigation and its redirects; subresources
         use session settings and routes. proxy="" forces a direct connection.
+        impersonate overrides the Rust engine transport preset for this navigation;
+        WebKit uses the session profile and rejects per-request overrides.
         """
         url = self._request_url(url, params, quote)
         pairs = _headers(headers)
@@ -748,6 +759,7 @@ class Page(Automation, _Requests, _HTTPResult):
             max_redirects,
             _json.dumps(_proxy_options(proxy, proxies, proxy_auth, trust_env)),
             wait_until,
+            None if impersonate is None else str(impersonate),
         )
         self._response = _Response(result)
         return self

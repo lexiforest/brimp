@@ -448,14 +448,15 @@ fn trim(state: &mut State) {
 }
 fn cache_key(request: &ResourceRequest) -> String {
     format!(
-        "{}\n{:?}\n{}",
+        "{}\n{:?}\n{}\n{}",
         request.url,
         headers(&request.headers),
         request
             .resolved_proxy
             .as_ref()
             .map(|proxy| proxy.cache_key())
-            .unwrap_or_default()
+            .unwrap_or_default(),
+        request.impersonation.as_deref().unwrap_or_default()
     )
 }
 struct CompletionGuard(NetworkRuntime, u64);

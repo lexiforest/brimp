@@ -72,6 +72,29 @@ impl Session {
             // An explicit fingerprint selects its HTTP version.
             options.network.prefer_http3 = false;
         }
+        let impersonation = options
+            .impersonation
+            .take()
+            .filter(|target| !target.is_empty());
+        if impersonation.is_some() && options.network.fingerprint.is_some() {
+            return Err(AutomationError::InvalidInput(
+                "impersonate cannot be combined with a network fingerprint".into(),
+            ));
+        }
+        let target = impersonation.clone().unwrap_or_else(|| match &profile {
+            Some(profile) => profile.network_profile().to_owned(),
+            None => options.network.impersonation_profile.clone(),
+        });
+        if let Some(profile) = &profile
+            && let Some(user_agent) = profile.user_agent()
+            && !brimp_net::fingerprint::families_match(&target, user_agent)
+        {
+            return Err(AutomationError::InvalidInput(format!(
+                "impersonation target `{target}` does not match user agent `{user_agent}`"
+            )));
+        }
+        options.impersonation = impersonation;
+        options.network.impersonation_profile = target;
         let network_executor = super::networking::NetworkExecutor::new()?;
         let network_config = if loader.is_none() {
             Some(options.network.clone())
@@ -81,9 +104,6 @@ impl Session {
         let loader = match loader {
             Some(loader) => loader,
             None => {
-                if let Some(profile) = &profile {
-                    options.network.impersonation_profile = profile.network_profile().to_owned();
-                }
                 crate::network::CurlResourceLoader::check_profile(&options.network)
                     .map_err(AutomationError::from)?;
                 Arc::new(

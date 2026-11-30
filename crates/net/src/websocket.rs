@@ -91,13 +91,14 @@ pub fn open_websocket(
     config: CurlConfig,
     url: String,
     headers: HeaderList,
+    target: Option<crate::ImpersonationTarget>,
     callback: Box<dyn Fn(WebSocketEvent) + Send>,
 ) -> Result<WebSocketHandle, NetworkError> {
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new()
         .name("brimp-curl-websocket".into())
         .spawn(move || {
-            if let Err(error) = run(config, &url, headers, &receiver, callback.as_ref()) {
+            if let Err(error) = run(config, &url, headers, target, &receiver, callback.as_ref()) {
                 callback(WebSocketEvent::Error(error.to_string()));
             }
         })
@@ -160,6 +161,7 @@ fn run(
     config: CurlConfig,
     url: &str,
     mut headers: HeaderList,
+    target: Option<crate::ImpersonationTarget>,
     receiver: &mpsc::Receiver<Command>,
     callback: &(dyn Fn(WebSocketEvent) + Send),
 ) -> Result<(), NetworkError> {
@@ -177,12 +179,20 @@ fn run(
     let mut easy = Easy(handle, Default::default());
     let url = CString::new(url).map_err(|error| NetworkError::InvalidRequest(error.to_string()))?;
     let supplied_headers = headers.clone();
-    if let Some(fingerprint) = &config.fingerprint
+    let target = target.map(|target| target.0);
+    // A per-request preset replaces an explicit fingerprint for this handshake.
+    let fingerprint = if target.is_some() {
+        None
+    } else {
+        config.fingerprint.as_ref()
+    };
+    if let Some(fingerprint) = fingerprint
         && config.default_headers
     {
         crate::fingerprint::add_default_headers(fingerprint, &mut headers)?;
     }
-    let profile = CString::new(config.impersonation_target.as_str())
+    let impersonation_target = target.unwrap_or_else(|| config.impersonation_target.clone());
+    let profile = CString::new(impersonation_target.as_str())
         .map_err(|error| NetworkError::InvalidRequest(error.to_string()))?;
     let mut header_list: *mut CurlSlist = ptr::null_mut();
     for (name, value) in headers.iter() {
@@ -202,7 +212,7 @@ fn run(
         }
     }
     let header_list = Headers(header_list);
-    easy.1 = if let Some(fingerprint) = &config.fingerprint {
+    easy.1 = if let Some(fingerprint) = fingerprint {
         crate::fingerprint::apply(
             easy.0,
             fingerprint,
@@ -459,6 +469,7 @@ mod tests {
             } else {
                 HeaderList::new()
             },
+            None,
             Box::new(move |event| {
                 if !matches!(
                     event,

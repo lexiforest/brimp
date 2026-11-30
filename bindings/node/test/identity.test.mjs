@@ -18,3 +18,24 @@ test('identity overrides accept browser identities and reject unsafe header valu
     await session.close();
   }
 });
+
+test('impersonate presets require a matching identity family', async () => {
+  const agent =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
+    '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36';
+  const session = await createSession({
+    impersonate: 'chrome150',
+    identity: { userAgent: agent },
+    plugins: [],
+  });
+  try {
+    const page = await session.newPage();
+    await assert.rejects(
+      page.get('http://127.0.0.1:9/', { impersonate: 'safari270' }),
+      /does not match user agent/,
+    );
+  } finally {
+    await session.close();
+  }
+  await assert.rejects(createSession({ impersonate: 'chrome150', plugins: [] }), /user agent/);
+});

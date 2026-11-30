@@ -72,7 +72,7 @@ impl PySession {
     }
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (headers, timeout=30.0, plugins=Vec::new(), identity="{}", profile="null", clock="{}", diagnostics="null", storage_path=None, proxy_options="{}", engine="runtime", executable_path=None))]
+    #[pyo3(signature = (headers, timeout=30.0, plugins=Vec::new(), identity="{}", profile="null", clock="{}", diagnostics="null", storage_path=None, proxy_options="{}", engine="runtime", executable_path=None, impersonate=None))]
     fn new(
         py: Python<'_>,
         headers: Vec<(String, String)>,
@@ -86,6 +86,7 @@ impl PySession {
         proxy_options: &str,
         engine: &str,
         executable_path: Option<String>,
+        impersonate: Option<String>,
     ) -> PyResult<Self> {
         let dispatcher = plugins::Dispatcher::new()?;
         let parsed_profile: Option<brimp_runtime::profile::BrowserProfile> =
@@ -98,6 +99,7 @@ impl PySession {
             identity: serde_json::from_str(identity)
                 .map_err(|e| InvalidInput::new_err(e.to_string()))?,
             profile: parsed_profile,
+            impersonation: impersonate.filter(|target| !target.is_empty()),
             plugins: dispatcher.plugins(plugins),
             headers,
             timeout: duration(timeout)?,
@@ -332,7 +334,7 @@ impl PyPage {
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (method, url, headers, body=None, timeout=None, allow_redirects=true, max_redirects=20, proxy_options="{}", wait_until=None))]
+    #[pyo3(signature = (method, url, headers, body=None, timeout=None, allow_redirects=true, max_redirects=20, proxy_options="{}", wait_until=None, impersonate=None))]
     fn request(
         &self,
         py: Python<'_>,
@@ -345,6 +347,7 @@ impl PyPage {
         max_redirects: usize,
         proxy_options: &str,
         wait_until: Option<String>,
+        impersonate: Option<String>,
     ) -> PyResult<PyResponse> {
         let options = RequestOptions {
             wait_until: wait_until
@@ -358,13 +361,14 @@ impl PyPage {
             max_redirects,
             proxy_options: serde_json::from_str(proxy_options)
                 .map_err(|e| InvalidInput::new_err(e.to_string()))?,
+            impersonation: impersonate.filter(|target| !target.is_empty()),
             cancellation: CancellationToken::current(),
         };
         py.detach(|| self.inner.request(method, url, options))
             .map(|inner| PyResponse { inner })
             .map_err(error)
     }
-    #[pyo3(signature=(method,url,headers,body,timeout,allow_redirects,max_redirects,proxy_options="{}"))]
+    #[pyo3(signature=(method,url,headers,body,timeout,allow_redirects,max_redirects,proxy_options="{}",impersonate=None))]
     #[allow(clippy::too_many_arguments)]
     fn stream(
         &self,
@@ -377,6 +381,7 @@ impl PyPage {
         allow_redirects: bool,
         max_redirects: usize,
         proxy_options: &str,
+        impersonate: Option<String>,
     ) -> PyResult<PyStream> {
         let options = RequestOptions {
             wait_until: None,
@@ -387,6 +392,7 @@ impl PyPage {
             max_redirects,
             proxy_options: serde_json::from_str(proxy_options)
                 .map_err(|e| InvalidInput::new_err(e.to_string()))?,
+            impersonation: impersonate.filter(|target| !target.is_empty()),
             cancellation: CancellationToken::current(),
         };
         py.detach(|| self.inner.stream(method, url, options))

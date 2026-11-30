@@ -76,6 +76,18 @@ impl BrowserProfile {
             ));
         }
         let core = self.resolve_core()?;
+        if let Some(target) = self
+            .values
+            .get("network")
+            .and_then(|network| network.get("impersonation"))
+            .and_then(Value::as_str)
+            && let Some(user_agent) = core["identity"]["user_agent"].as_str()
+            && !brimp_net::fingerprint::families_match(target, user_agent)
+        {
+            return Err(ProfileError::InvalidValue(format!(
+                "impersonation target `{target}` does not match user agent `{user_agent}`"
+            )));
+        }
         // These values also become HTTP headers. Other validation is interface-owned.
         for (_, value) in self.headers(core) {
             http::HeaderValue::from_str(&value).map_err(|_| {
@@ -144,6 +156,9 @@ impl BrowserProfile {
         self.core()["network"]["impersonation"]
             .as_str()
             .expect("network profile string")
+    }
+    pub(crate) fn user_agent(&self) -> Option<&str> {
+        self.core()["identity"]["user_agent"].as_str()
     }
     fn headers(&self, core: &Value) -> Vec<(String, String)> {
         let text = |scope: &str, field: &str| {

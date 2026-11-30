@@ -112,6 +112,9 @@ pub struct Doctor {
     /// Load a validated browser profile JSON file.
     #[arg(long)]
     pub profile: Option<PathBuf>,
+    /// libcurl-impersonate transport preset (for example chrome150).
+    #[arg(long)]
+    pub impersonate: Option<String>,
     /// HTTP, HTTPS or SOCKS5 proxy URL.
     #[arg(long)]
     pub proxy: Option<String>,
@@ -201,6 +204,9 @@ pub struct Options {
     /// Load a validated browser profile JSON file.
     #[arg(long, conflicts_with_all = ["user_agent", "languages", "platform"])]
     pub profile: Option<PathBuf>,
+    /// libcurl-impersonate transport preset (for example chrome150).
+    #[arg(long)]
+    pub impersonate: Option<String>,
     /// Override the browser user agent; cannot accompany a profile file.
     #[arg(long)]
     pub user_agent: Option<String>,

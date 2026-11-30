@@ -37,6 +37,11 @@ for (const engine of ['runtime', 'webkit']) {
         assert.equal(await page.evaluate('document.querySelector("#field").value'), 'hello');
         await page.locator('#go').click();
         assert.equal(await page.evaluate('clicked'), true);
+        assert.equal(await page.evaluate('navigator.webdriver'), false);
+        if (engine === 'webkit' && process.platform === 'darwin') {
+          assert.equal(await page.evaluate('outerHeight > innerHeight'), true);
+          assert.equal(await page.evaluate('document.visibilityState'), 'visible');
+        }
         const handle = await page.evaluateHandle('({answer:42})');
         assert.deepEqual(await handle.jsonValue(), { answer: 42 });
         await handle.dispose();

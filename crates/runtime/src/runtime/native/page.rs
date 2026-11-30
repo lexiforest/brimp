@@ -147,6 +147,10 @@ impl NativePage {
         request.headers = crate::runtime::routes::parse_headers(options.headers.clone())?;
         request.body = options.body.clone();
         request.proxy_options = options.proxy_options.clone();
+        request.impersonation = options
+            .impersonation
+            .clone()
+            .filter(|target| !target.is_empty());
         request.resource_type = Some("fetch".into());
         // Capture before obtaining the context: navigation at either boundary must
         // invalidate this stream, including a gap between redirect hops.
@@ -240,6 +244,7 @@ impl NativePage {
             options.allow_redirects,
             options.max_redirects,
             options.proxy_options,
+            options.impersonation,
             options.wait_until,
         )
     }

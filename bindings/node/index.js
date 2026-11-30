@@ -162,6 +162,7 @@ export async function createSession({
   storagePath = null,
   engine = 'runtime',
   executablePath,
+  impersonate,
 } = {}) {
   const token = {};
   const { descriptors, dispatch, dispose } = await configurePlugins(
@@ -197,6 +198,7 @@ export async function createSession({
           storagePath,
           engine,
           executablePath,
+          impersonate == null || impersonate === '' ? null : String(impersonate),
         ),
       ),
       token,
@@ -583,7 +585,16 @@ export class Page extends Requests {
   async stream(
     method,
     url,
-    { headers, body, timeout, allowRedirects = true, maxRedirects = 20, auth, signal } = {},
+    {
+      headers,
+      body,
+      timeout,
+      allowRedirects = true,
+      maxRedirects = 20,
+      auth,
+      signal,
+      impersonate,
+    } = {},
   ) {
     const token = new native.NativeCancellation();
     let inner;
@@ -605,6 +616,7 @@ export class Page extends Requests {
             allowRedirects,
             maxRedirects,
             token,
+            impersonate == null || impersonate === '' ? null : String(impersonate),
           ),
         this._pageId,
       );
@@ -653,6 +665,7 @@ export class Page extends Requests {
       auth,
       signal,
       waitUntil,
+      impersonate,
     } = {},
   ) {
     const token = new native.NativeCancellation();
@@ -672,6 +685,7 @@ export class Page extends Requests {
             maxRedirects,
             token,
             waitUntil,
+            impersonate == null || impersonate === '' ? null : String(impersonate),
           ),
         this._pageId,
       );

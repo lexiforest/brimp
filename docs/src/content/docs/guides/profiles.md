@@ -70,6 +70,39 @@ supply missing profile defaults. Explicit browser identity fields and request
 headers take precedence. A transport fingerprint does not capture screen, audio,
 WebGL or other browser environment values; use a captured profile for those.
 
+## Transport presets
+
+`impersonate` is a shortcut for `network.impersonation` when you only need to
+choose a libcurl-impersonate handshake:
+
+```python
+import brimp
+
+with brimp.Session(
+    impersonate="chrome150",
+    user_agent="Mozilla/5.0 (Macintosh) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+) as session:
+    page = session.get("https://example.com")
+    page.get("https://example.com/data", impersonate="chrome131")
+```
+
+The JavaScript `createSession({impersonate, userAgent})` and `page.get(url,
+{impersonate})` options are equivalent. The CLI exposes `--impersonate TARGET`
+on `fetch`, `run` and `doctor`. An empty string inherits the profile value.
+
+The preset must belong to the same browser family as the configured User-Agent:
+Chromium and Edge targets (`chrome*`, `edge*`) accept Chromium agents, `firefox*`
+and `tor*` accept Firefox agents, and `safari*` accepts WebKit agents. A mismatch
+is rejected when the session or request is created instead of sending a
+contradictory handshake. Presets without a recognised family, such as
+`okhttp4`, are accepted for any identity.
+
+Per-request presets apply to the Rust engine only. WebKit keeps the transport
+profile selected when the session starts: on Linux `impersonate` selects the
+curl-impersonate profile for the WebKit network process, while macOS uses
+WebKit's own transport and ignores the value.
+
 ## Capture from your browser
 
 ```sh
@@ -187,9 +220,10 @@ JavaScript and remain explicitly unmeasured; capturing a browser does not captur
 its TLS stack. To avoid pairing a Chromium user agent with a WebKit handshake, the
 transport target is derived from the user-agent family when the profile does not set
 `network.impersonation` — Chromium and Edge map to `chrome150`, Firefox to
-`firefox147`, WebKit to `safari270`. An explicit value always wins, and it is also
-what makes deliberate fingerprint-mismatch experiments possible. Version fidelity is
-not implied: the derived target is the nearest available handshake, not the exact
+`firefox147`, WebKit to `safari270`. An explicit value may pin a different version
+within that family, but it is rejected when it contradicts the user-agent family
+(for example a Safari target with a Chromium agent). Version fidelity is not
+implied: the derived target is the nearest available handshake, not the exact
 build the user agent names.
 
 ## Define values in a plugin

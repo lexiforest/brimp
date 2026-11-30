@@ -16,6 +16,7 @@ impl WebSocketConnector for CurlWebSocketConnector {
         request: ResourceRequest,
         callback: Box<dyn Fn(WebSocketEvent) + Send>,
     ) -> Result<WebSocketHandle, NetworkError> {
+        super::loader::validate_impersonation(&request)?;
         let mut fields = http::HeaderMap::new();
         for (name, value) in request.headers.iter() {
             fields.append(name.clone(), value.clone());
@@ -27,6 +28,11 @@ impl WebSocketConnector for CurlWebSocketConnector {
         config.proxy = selected.proxy;
         config.no_proxy = Some(selected.no_proxy);
         config.trust_env = false;
-        brimp_net::open_websocket(config, request.url, fields, callback).map_err(NetworkError::from)
+        let target = request
+            .impersonation
+            .filter(|target| !target.is_empty())
+            .map(brimp_net::ImpersonationTarget);
+        brimp_net::open_websocket(config, request.url, fields, target, callback)
+            .map_err(NetworkError::from)
     }
 }

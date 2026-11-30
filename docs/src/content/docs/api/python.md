@@ -69,6 +69,11 @@ Pass an editable `brimp.Fingerprint` as `profile=`, or combine it with browser
 values at `profile["values"]["network"]["fingerprint"]`. Pro catalog updates and
 reads belong to the CLI. See [Pro fingerprints](/guides/profiles/#pro-fingerprints).
 
+Use `impersonate="chrome150"` on `Session`, `AsyncSession`, `page.request()` or
+`page.stream()` to select a transport preset without a full profile. The preset
+must match the configured user-agent family. See
+[transport presets](/guides/profiles/#transport-presets).
+
 `page.profile_contract()` and `page.profile_report()` describe the loaded interface definitions and report
 defaulted values and capture provenance. See [browser capture profiles](/guides/profiles/).
 

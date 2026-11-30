@@ -17,7 +17,7 @@ pub struct CurlConfig {
 impl Default for CurlConfig {
     fn default() -> Self {
         Self {
-            impersonation_profile: "chrome136".into(),
+            impersonation_profile: "safari270".into(),
             fingerprint: None,
             default_headers: false,
             prefer_http3: true,

@@ -24,7 +24,7 @@ Skia build depends on FreeType 2.10+.
 
 `scripts/prepare_native.py` downloads and verifies:
 
-- JavaScriptCore from `webkit-v-27.2.post7` in `lexiforest/brimp-webkit`;
+- JavaScriptCore from `webkit-v-27.2.post11` in `lexiforest/brimp-webkit`;
 - curl-impersonate `v2.3.2` from `lexiforest/curl-impersonate`, including its
   BoringSSL WebCrypto interface.
 
@@ -145,8 +145,8 @@ and regenerates RECORD after adding the library and adjusting loader paths.
 
 | Tag | Version source | Published artifacts |
 | --- | --- | --- |
-| `v0.1.2` | Cargo workspace and Brimp binding metadata | Brimp wheels, npm packages and CLI archives |
-| `webkit-v0.1.0` | `version` in `tools/webkit/release.json` | brimp-webkit wheels and @brimp/webkit packages |
+| `v0.1.3` | Cargo workspace and Brimp binding metadata | Brimp wheels, npm packages and CLI archives |
+| `webkit-v0.1.1` | `version` in `tools/webkit/release.json` | brimp-webkit wheels and @brimp/webkit packages |
 
 Brimp releases build and smoke-test the four platform distributions, then install
 the new Python wheel in a clean environment. pip resolves its required
@@ -182,25 +182,26 @@ PyPI trusted publishing must be configured for the `pypi` environment.
 
 New WebKit and JavaScriptCore SDK releases follow curl-impersonate's archive
 naming convention: `<product>-v<VERSION>.<architecture>-<platform>.tar.gz`.
-For example, tag `webkit-v-27.2.post7` produces:
+For example, tag `webkit-v-27.2.post11` produces:
 
 | SDK | Archive |
 | --- | --- |
-| WebKit Linux x86_64 | `webkit-v27.2.post7.x86_64-linux-gnu.tar.gz` |
-| WebKit macOS arm64 | `webkit-v27.2.post7.arm64-macos.tar.gz` |
-| JSC Linux x86_64 | `javascriptcore-v27.2.post7.x86_64-linux-gnu.tar.gz` |
-| JSC Linux aarch64 | `javascriptcore-v27.2.post7.aarch64-linux-gnu.tar.gz` |
-| JSC macOS arm64 | `javascriptcore-v27.2.post7.arm64-macos.tar.gz` |
-| JSC Windows x86_64 | `javascriptcore-v27.2.post7.x86_64-win32.tar.gz` |
+| WebKit Linux x86_64 | `webkit-v27.2.post11.x86_64-linux-gnu.tar.gz` |
+| WebKit macOS arm64 | `webkit-v27.2.post11.arm64-macos.tar.gz` |
+| JSC Linux x86_64 | `javascriptcore-v27.2.post11.x86_64-linux-gnu.tar.gz` |
+| JSC Linux aarch64 | `javascriptcore-v27.2.post11.aarch64-linux-gnu.tar.gz` |
+| JSC macOS arm64 | `javascriptcore-v27.2.post11.arm64-macos.tar.gz` |
+| JSC Windows x86_64 | `javascriptcore-v27.2.post11.x86_64-win32.tar.gz` |
 
 The Windows JSC symbols archive uses `.symbols.tar.gz` after the target.
 Linux WebKit's build distribution stays in its SDK metadata (`build_os`),
 rather than its archive name. Its ABI and system requirements still apply.
-Both SDK pins now use the published `webkit-v-27.2.post7` release and these names.
+Both SDK pins now use the published `webkit-v-27.2.post11` release and these names.
 The four JSC archive checksums are pinned in `scripts/prepare_native.py`.
 
-All macOS builds target 26.0. The pinned post7 WebKit and JSC SDKs were built
-for 26.0; their downloaded archives were verified against the release checksums.
+All macOS builds target 26.0, matching the post11 engine release workflow.
+The JSC checksum pins match the release’s `SHA256SUMS`; both SDK downloaders
+verify archives against their expected checksums.
 The companion packager rejects SDKs with a different minimum instead of relabeling
 them. The engine workflow and the Brimp release workflow both gate publication
 on macOS 26 tests.
@@ -252,17 +253,19 @@ no network access. Python and Node use the same payload and cache key. Selecting
 `engine="webkit"` or `engine: 'webkit'` discovers the companion automatically;
 an explicit executable path still selects a development/custom host.
 
-Linux also requires a display or Xvfb, a D-Bus session, bubblewrap,
-xdg-dbus-proxy, fonts, and graphics drivers. These OS facilities are not pip/npm
-packages. On Ubuntu 24.04, install them with:
+Linux also requires Xvfb and a D-Bus daemon, bubblewrap, xdg-dbus-proxy, fonts,
+and graphics drivers. These OS facilities are not pip/npm packages. On Ubuntu
+24.04, install them with:
 
 ```sh
 sudo apt-get install xvfb xauth dbus-x11 bubblewrap xdg-dbus-proxy fonts-dejavu-core fontconfig libgl1-mesa-dri libegl1 libegl-mesa0 libgles2
 ```
 
-For a headless application, create a private `XDG_RUNTIME_DIR` and run it under
-`dbus-run-session -- xvfb-run -a`. Keep the WebKit process sandbox enabled.
-The SDK's current media limitations still apply.
+When no display or session bus is present, Brimp starts a private Xvfb display,
+D-Bus session and `XDG_RUNTIME_DIR` for the WebKit host, then removes them when
+the last session closes. `BRIMP_WEBKIT_HEADLESS=off` disables this bootstrap.
+Keeping the WebKit process sandbox enabled and the SDK's current media
+limitations still apply.
 
 The release workflow builds the embedding host, bundles/signs macOS runtime
 code or repairs Linux ELF dependencies, and tests installed Python and Node
@@ -280,22 +283,22 @@ to build and test a companion candidate.
 Before the first release with WebKit:
 
 1. Validate the engine release pinned in `tools/webkit/release.json`.
-   The pinned `webkit-v-27.2.post7` includes the macOS trusted single-click fix.
+   The pinned `webkit-v-27.2.post11` includes the macOS trusted single-click fix.
    Build and run installed-package tests against these published artifacts
    before publishing Brimp.
    The earlier Ubuntu 26.04 fixed-prefix SDK is rejected by this pipeline.
 2. Configure PyPI trusted publishing for **both** `brimp` and `brimp-webkit`,
    using this repository, `release.yaml`, and the `pypi` environment.
 3. Run the Release workflow manually with `package=webkit`. Once its checks pass,
-   push `webkit-v0.1.0` to publish its wheels to PyPI and its artifacts to GitHub Releases.
+   push `webkit-v0.1.1` to publish its wheels to PyPI and its artifacts to GitHub Releases.
 4. Run the workflow manually with `package=brimp` to test Brimp against that
-   published companion. Once its checks pass, push `v0.1.2` to publish Brimp.
+   published companion. Once its checks pass, push `v0.1.3` to publish Brimp.
    Later Brimp versions use only their own `v*` tag while the companion is unchanged.
 
-For version checks, use `python scripts/check_versions.py --tag v0.1.2` for Brimp
-or `python scripts/check_versions.py --package webkit --tag webkit-v0.1.0` for
-the companion. The engine repository's `webkit-v-27.2.post7` SDK tag is separate
-from this repository's `webkit-v0.1.0` package tag.
+For version checks, use `python scripts/check_versions.py --tag v0.1.3` for Brimp
+or `python scripts/check_versions.py --package webkit --tag webkit-v0.1.1` for
+the companion. The engine repository's `webkit-v-27.2.post11` SDK tag is separate
+from this repository's `webkit-v0.1.1` package tag.
 
 Local development can use `tools/webkit/package.py --sdk PATH --out DIST
 --development-sdk`. Such artifacts record development provenance and the release

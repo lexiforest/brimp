@@ -1,4 +1,6 @@
 //! Host API routing. Both language bindings select an engine at this boundary.
+#[cfg(unix)]
+mod headless;
 mod transport;
 mod webkit;
 

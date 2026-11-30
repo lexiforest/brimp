@@ -129,7 +129,32 @@ pub(crate) fn transport_config(config: &CurlConfig) -> brimp_net::Config {
         redirect_policy: brimp_net::RedirectPolicy::None,
     }
 }
+pub(crate) fn validate_impersonation(request: &ResourceRequest) -> Result<(), NetworkError> {
+    let Some(target) = request
+        .impersonation
+        .as_deref()
+        .filter(|target| !target.is_empty())
+    else {
+        return Ok(());
+    };
+    let Some(agent) = request
+        .headers
+        .get(http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return Ok(());
+    };
+    if brimp_net::fingerprint::families_match(target, agent) {
+        return Ok(());
+    }
+    Err(NetworkError::Impersonation {
+        code: 0,
+        message: format!("impersonation target `{target}` does not match user agent `{agent}`"),
+    })
+}
+
 fn http_request(request: &ResourceRequest) -> Result<http::Request<Full<Bytes>>, NetworkError> {
+    validate_impersonation(request)?;
     let mut result = http::Request::builder()
         .method(request.method.clone())
         .uri(&request.url)
@@ -148,6 +173,15 @@ fn http_request(request: &ResourceRequest) -> Result<http::Request<Full<Bytes>>,
     result
         .extensions_mut()
         .insert(brimp_net::OrderedHeaders(headers));
+    if let Some(target) = request
+        .impersonation
+        .as_ref()
+        .filter(|target| !target.is_empty())
+    {
+        result
+            .extensions_mut()
+            .insert(brimp_net::ImpersonationTarget(target.clone()));
+    }
     result.extensions_mut().insert(brimp_net::Credentials(
         request
             .auth
@@ -488,5 +522,26 @@ mod tests {
         drop(loader);
         done_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn impersonation_target_must_match_the_request_user_agent() {
+        let mut request = ResourceRequest::get("https://example.test/");
+        request.headers.insert(
+            http::header::USER_AGENT,
+            HeaderValue::from_static(
+                "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
+            ),
+        );
+        request.impersonation = Some("chrome131".into());
+        validate_impersonation(&request).unwrap();
+        request.impersonation = Some("safari270".into());
+        let error = validate_impersonation(&request).unwrap_err();
+        assert!(
+            error.to_string().contains("does not match user agent"),
+            "{error}"
+        );
+        request.impersonation = Some(String::new());
+        validate_impersonation(&request).unwrap();
     }
 }

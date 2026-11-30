@@ -59,3 +59,88 @@ fn identity_overrides_apply_to_requests_and_each_realm() {
     );
     session.close();
 }
+
+const CHROME_AGENT: &str =
+    "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
+
+#[test]
+fn session_impersonation_requires_a_matching_identity_family() {
+    let matching = Session::with_resource_loader(
+        SessionOptions {
+            impersonation: Some("chrome150".into()),
+            identity: IdentityOptions {
+                user_agent: Some(CHROME_AGENT.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Arc::new(IdentityLoader::default()),
+    )
+    .unwrap();
+    matching.close();
+
+    let safari = Session::with_resource_loader(
+        SessionOptions {
+            impersonation: Some("safari260".into()),
+            ..Default::default()
+        },
+        Arc::new(IdentityLoader::default()),
+    )
+    .unwrap();
+    safari.close();
+
+    let mismatch = Session::with_resource_loader(
+        SessionOptions {
+            impersonation: Some("chrome150".into()),
+            ..Default::default()
+        },
+        Arc::new(IdentityLoader::default()),
+    )
+    .err()
+    .expect("mismatched target must fail");
+    assert!(
+        mismatch.to_string().contains("does not match user agent"),
+        "{mismatch}"
+    );
+}
+
+#[test]
+fn per_request_impersonation_reaches_the_loader() {
+    let loader = Arc::new(IdentityLoader::default());
+    let session = Session::with_resource_loader(
+        SessionOptions {
+            identity: IdentityOptions {
+                user_agent: Some(CHROME_AGENT.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        loader.clone(),
+    )
+    .unwrap();
+    let page = session.new_page().unwrap();
+    page.request(
+        "GET",
+        "https://identity.test/",
+        RequestOptions {
+            impersonation: Some("chrome131".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        loader.0.lock().unwrap().last().unwrap().impersonation,
+        Some("chrome131".into())
+    );
+    page.request(
+        "GET",
+        "https://identity.test/",
+        RequestOptions {
+            impersonation: Some(String::new()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(loader.0.lock().unwrap().last().unwrap().impersonation, None);
+    session.close();
+}

@@ -12,6 +12,66 @@ const CURL_HTTP_VERSION_2_0: c_long = 3;
 const CURL_HTTP_VERSION_3: c_long = 30;
 const CURL_SSLVERSION_MAX_DEFAULT: c_long = 1 << 16;
 
+/// Browser family shared by an impersonation target and a user-agent string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    /// Chromium and Edge targets.
+    Chromium,
+    /// Firefox and Tor targets.
+    Firefox,
+    /// Safari and WebKit targets.
+    WebKit,
+    /// Targets or agents without a recognised browser family.
+    Other,
+}
+
+/// Classifies a libcurl-impersonate preset name by its browser family.
+///
+/// Handles plain presets (`chrome150`), catalog names (`chrome_150_macos_26.0`)
+/// and variants (`chrome99_android`, `safari270_ios`).
+pub fn family_for_target(target: &str) -> Family {
+    let target = target.trim().to_ascii_lowercase();
+    if target.starts_with("chrome") || target.starts_with("edge") {
+        Family::Chromium
+    } else if target.starts_with("firefox") || target.starts_with("tor") {
+        Family::Firefox
+    } else if target.starts_with("safari") {
+        Family::WebKit
+    } else {
+        Family::Other
+    }
+}
+
+/// Classifies a user-agent string by its browser family.
+///
+/// Chromium agents (including Edge) are checked before Safari because they also
+/// contain `Safari/`. WebKit agents such as `Version/27.0 Safari/605.1.15` do not
+/// contain `Chrome/`.
+pub fn family_for_user_agent(user_agent: &str) -> Family {
+    if user_agent.contains("Firefox/") {
+        Family::Firefox
+    } else if user_agent.contains("Chrome/")
+        || user_agent.contains("Chromium/")
+        || user_agent.contains("Edg/")
+    {
+        Family::Chromium
+    } else if user_agent.contains("Safari/") {
+        Family::WebKit
+    } else {
+        Family::Other
+    }
+}
+
+/// Returns whether a target may be paired with a user-agent string.
+///
+/// Families without a recognised identity (for example `okhttp4`) are accepted
+/// because there is no conflicting browser identity to compare.
+pub fn families_match(target: &str, user_agent: &str) -> bool {
+    let target = family_for_target(target);
+    let agent = family_for_user_agent(user_agent);
+    target == Family::Other || agent == Family::Other || target == agent
+}
+
 /// Editable curl-impersonate transport fingerprint, matching curl_cffi's schema.
 #[derive(Clone, Debug, serde::Serialize, Deserialize)]
 #[serde(default)]

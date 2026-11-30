@@ -109,6 +109,8 @@ export interface SessionOptions {
 
   identity?: IdentityOptions;
   profile?: BrowserProfile;
+  /** Transport preset for the session; must match the identity browser family. `''` inherits. */
+  impersonate?: string;
   /** Omit for browser defaults; an explicit list replaces them. [] selects core only. */
   plugins?: PluginDescriptor[];
   headers?: Headers;
@@ -127,6 +129,8 @@ export interface RequestOptions {
   maxRedirects?: number;
   auth?: [string, string];
   signal?: AbortSignal;
+  /** Rust engine transport preset for this request; WebKit rejects it. */
+  impersonate?: string;
 }
 export interface Cookie {
   name: string;

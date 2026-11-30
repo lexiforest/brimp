@@ -233,6 +233,13 @@ class Host {
     {
         auto* settings = webkit_settings_new();
         webkit_settings_set_javascript_can_open_windows_automatically(settings, TRUE);
+        // WebKitGTK's default UA advertises Safari 60.5, a version that does
+        // not exist. Match the Safari 27 profile selected by the network build.
+        webkit_settings_set_user_agent(settings,
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15");
+        // Keep the automation page flag (network session, focus, media and
+        // fullscreen behaviour) but hide its navigator.webdriver signal.
+        webkit_settings_set_navigator_webdriver_enabled(settings, FALSE);
         auto* view = WEBKIT_WEB_VIEW(opener
             ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", opener->view, "settings", settings, nullptr)
             : g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", context,

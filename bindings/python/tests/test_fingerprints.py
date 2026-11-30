@@ -281,3 +281,24 @@ def test_advanced_protocol_options_are_accepted():
     for _ in range(3):
         with brimp.Session(profile=fp, plugins=[]) as session:
             assert session.new_page().evaluate("42") == 42
+
+
+def test_impersonate_shortcut_and_per_request_target(server):
+    agent = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
+    )
+    with brimp.Session(
+        impersonate="chrome150", user_agent=agent, plugins=[], trust_env=False
+    ) as session:
+        assert session.get(server["url"]).status_code == 200
+        assert session.get(server["url"], impersonate="chrome131").status_code == 200
+        page = session.new_page()
+        assert page.get(server["url"], impersonate="").status_code == 200
+
+    with pytest.raises(brimp.InvalidInput, match="does not match user agent"):
+        brimp.Session(impersonate="chrome150", plugins=[])
+
+    with brimp.Session(plugins=[], trust_env=False) as session:
+        with pytest.raises(brimp.ImpersonateError, match="does not match user agent"):
+            session.get(server["url"], impersonate="chrome150")

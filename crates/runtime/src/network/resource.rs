@@ -16,6 +16,8 @@ pub struct ResourceRequest {
     pub headers: HeaderList,
     pub body: Option<Vec<u8>>,
     pub auth: Vec<HttpCredentials>,
+    /// Per-request impersonation target override for the Rust network engine.
+    pub impersonation: Option<String>,
 }
 
 #[derive(Clone)]
@@ -45,6 +47,7 @@ impl ResourceRequest {
             headers: HeaderList::new(),
             body: None,
             auth: Vec::new(),
+            impersonation: None,
         }
     }
     pub fn get(url: impl Into<String>) -> Self {

@@ -25,6 +25,8 @@ struct Inner {
     handler: Mutex<Option<EventHandler>>,
     closed: AtomicBool,
     next: AtomicU64,
+    #[cfg(unix)]
+    headless: Mutex<Option<Arc<super::headless::Environment>>>,
 }
 
 impl Inner {
@@ -64,15 +66,28 @@ fn read_message(reader: &mut impl Read) -> std::io::Result<Value> {
 }
 
 impl Transport {
-    pub fn launch(executable: &Path) -> Result<Self, AutomationError> {
-        let mut child = Command::new(executable)
+    pub fn launch(executable: &Path, impersonation: Option<&str>) -> Result<Self, AutomationError> {
+        #[cfg(unix)]
+        let headless = super::headless::ensure()?;
+        let mut command = Command::new(executable);
+        command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| {
-                AutomationError::Transport(format!("launch {}: {e}", executable.display()))
-            })?;
+            .stderr(Stdio::inherit());
+        #[cfg(unix)]
+        if let Some(environment) = &headless {
+            environment.apply(&mut command);
+        }
+        // The Linux WebKitGTK network process reads this before creating curl
+        // handles. macOS WebKit owns its transport, so the value is not used.
+        if cfg!(target_os = "linux")
+            && let Some(target) = impersonation
+        {
+            command.env("WEBKIT_CURL_IMPERSONATE", target);
+        }
+        let mut child = command.spawn().map_err(|e| {
+            AutomationError::Transport(format!("launch {}: {e}", executable.display()))
+        })?;
         let mut input = child.stdin.take().unwrap();
         let mut output = child.stdout.take().unwrap();
         let (outgoing, writes) = mpsc::sync_channel(64);
@@ -84,6 +99,8 @@ impl Transport {
             handler: Mutex::new(None),
             closed: AtomicBool::new(false),
             next: AtomicU64::new(1),
+            #[cfg(unix)]
+            headless: Mutex::new(headless),
         });
         let weak = Arc::downgrade(&inner);
         std::thread::Builder::new()
@@ -232,6 +249,8 @@ impl Transport {
         let mut child = self.0.child.lock().unwrap();
         let _ = child.kill();
         let _ = child.wait();
+        #[cfg(unix)]
+        self.0.headless.lock().unwrap().take();
     }
 }
 

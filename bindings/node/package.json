@@ -1,6 +1,6 @@
 {
   "name": "@brimp/brimp",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Scalable browser runtime for agents.",
   "license": "MIT",
   "repository": {
@@ -34,10 +34,10 @@
     "bundled"
   ],
   "optionalDependencies": {
-    "@brimp/brimp-darwin-arm64": "0.1.2",
-    "@brimp/brimp-linux-x64-gnu": "0.1.2",
-    "@brimp/brimp-linux-arm64-gnu": "0.1.2",
-    "@brimp/brimp-win32-x64": "0.1.2"
+    "@brimp/brimp-darwin-arm64": "0.1.3",
+    "@brimp/brimp-linux-x64-gnu": "0.1.3",
+    "@brimp/brimp-linux-arm64-gnu": "0.1.3",
+    "@brimp/brimp-win32-x64": "0.1.3"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"
@@ -46,6 +46,6 @@
     "node": ">=22.19"
   },
   "dependencies": {
-    "@brimp/webkit": "0.1.0"
+    "@brimp/webkit": "0.1.1"
   }
 }

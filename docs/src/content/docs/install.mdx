@@ -21,8 +21,10 @@ CLI supports macOS Apple silicon on macOS 26.0+, Linux x86_64/arm64 with glibc
 
 Linux also needs the system C++ runtime (`libstdc++6` on Debian/Ubuntu).
 The packages include `libatomic`; it does not require a separate installation.
-Running the WebKit engine on Linux also requires a display or Xvfb, D-Bus,
-bubblewrap, xdg-dbus-proxy, fonts and graphics drivers. See the
+Running the WebKit engine on Linux also requires Xvfb and a D-Bus daemon,
+bubblewrap, xdg-dbus-proxy, fonts and graphics drivers. When no display or
+session bus is available, Brimp starts a private Xvfb and session bus
+automatically. See the
 [Linux prerequisites](/development/packaging/#webkit-companion-packages).
 
 ## Python
@@ -67,7 +69,7 @@ to add to your shell profile. Check the installation with `brimp doctor`.
 To choose a version or install directory:
 
 ```sh
-curl -fsSL https://brimp.ai/install.sh | sh -s -- --version v0.1.2 --prefix "$HOME/.local"
+curl -fsSL https://brimp.ai/install.sh | sh -s -- --version v0.1.3 --prefix "$HOME/.local"
 ```
 
 On Windows x64, download the CLI ZIP from [GitHub Releases](https://github.com/lexiforest/brimp/releases/latest).

@@ -101,6 +101,28 @@ its profile default headers. When decoded response bodies are returned, `content
 `content-length`, and `transfer-encoding` headers are removed because they no
 longer describe the body bytes delivered to Rust.
 
+### Per-request presets
+
+Attach `brimp_net::ImpersonationTarget` to a request to override
+`Config::impersonation_target` for that transfer:
+
+```rust
+use brimp_net::ImpersonationTarget;
+let mut request = Request::builder()
+    .uri("https://example.com/")
+    .body(None)?;
+request
+    .extensions_mut()
+    .insert(ImpersonationTarget("firefox147".to_string()));
+```
+
+The override also replaces `Config::fingerprint` for that request. Idle easy
+handles are grouped by preset, so connections established under one profile are
+never reused by another. The transport filters `sec-ch-*` headers outside the
+Chromium family and orders headers for Chromium, Firefox and Safari presets;
+explicit fingerprints supply their own `header_order`. The runtime attaches the
+extension from `ResourceRequest::impersonation`.
+
 ### Proxies
 
 Set `Config::proxy` with a parsed `Proxy` to route every transfer through an
