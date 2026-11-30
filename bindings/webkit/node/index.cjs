@@ -5,7 +5,13 @@ const { homedir } = require('node:os');
 const { join } = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-exports.executablePath = function executablePath() {
+exports.executablePath = function executablePath(engine = 'webkit') {
+  if (!['webkit', 'webkit-wpe'].includes(engine)) {
+    throw new TypeError("engine must be 'webkit' or 'webkit-wpe'");
+  }
+  if (engine === 'webkit-wpe' && process.platform !== 'linux') {
+    throw new Error('webkit-wpe requires Linux');
+  }
   if (process.platform === 'linux') {
     const glibc = process.report.getReport().header.glibcVersionRuntime;
     const [major, minor] = (glibc || '0.0').split('.').map(Number);
@@ -24,10 +30,14 @@ exports.executablePath = function executablePath() {
     );
   }
   const metadata = JSON.parse(readFileSync(metadataPath, 'utf8'));
+  if (!metadata.engines.includes(engine)) {
+    throw new Error(`The bundled runtime does not include ${engine}`);
+  }
+  const executableName = engine === 'webkit-wpe' ? 'brimp-webkit-wpe' : 'brimp-webkit';
   const archive = require.resolve(`${name}/runtime.tar.xz`);
   const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'brimp', 'webkit');
   const destination = join(cache, metadata.sha256);
-  const executable = join(destination, 'runtime', 'brimp-webkit');
+  const executable = join(destination, 'runtime', executableName);
   if (existsSync(executable)) return executable;
   if (createHash('sha256').update(readFileSync(archive)).digest('hex') !== metadata.sha256) {
     throw new Error('The bundled WebKit runtime checksum does not match');
@@ -36,7 +46,7 @@ exports.executablePath = function executablePath() {
   const temporary = mkdtempSync(join(cache, 'extract-'));
   try {
     execFileSync('tar', ['-xf', archive, '-C', temporary]);
-    if (!existsSync(join(temporary, 'runtime', 'brimp-webkit'))) {
+    if (!existsSync(join(temporary, 'runtime', executableName))) {
       throw new Error('The WebKit runtime has no launcher');
     }
     try {

@@ -1,6 +1,11 @@
-// WebKitGTK embedding host. Only the GTK thread touches browser objects.
+// GLib embedding host. Only the main thread touches browser objects.
 // The Rust adapter owns browser semantics; this host carries its local protocol.
+#ifdef BRIMP_WPE
+#include <wpe/webkit.h>
+#include <wpe/headless/wpe-headless.h>
+#else
 #include <webkit/webkit.h>
+#endif
 #include <nlohmann/json.hpp>
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -25,6 +30,11 @@
 
 using Json = nlohmann::json;
 using Id = int64_t;
+#ifdef BRIMP_WPE
+static constexpr const char* engineName = "webkit-wpe";
+#else
+static constexpr const char* engineName = "webkit";
+#endif
 static constexpr uint32_t maxMessageSize = 64 * 1024 * 1024;
 
 static bool transfer(int fd, void* buffer, size_t size, bool writing)
@@ -42,7 +52,7 @@ static bool transfer(int fd, void* buffer, size_t size, bool writing)
     return true;
 }
 
-// Pipe backpressure must never block GTK or prevent termination of a hung page.
+// Pipe backpressure must never block the main loop or prevent termination of a hung page.
 class Output {
     std::mutex mutex;
     std::condition_variable ready;
@@ -92,7 +102,9 @@ class Host {
         Host* host;
         std::string handle;
         WebKitWebView* view;
+#ifndef BRIMP_WPE
         GtkWindow* window;
+#endif
         Id navigation = 0;
         bool early = false;
         bool committed = false;
@@ -100,6 +112,9 @@ class Host {
     };
     Output output;
     WebKitWebContext* context;
+#ifdef BRIMP_WPE
+    WPEDisplay* display;
+#endif
     WebKitAutomationSession* automation;
     WebKitNetworkSession* network;
     std::map<std::string, std::unique_ptr<Page>> pages;
@@ -111,6 +126,17 @@ class Host {
     bool closing = false;
     std::string libraryPath;
 
+    static void focus(Page& page)
+    {
+#ifdef BRIMP_WPE
+        auto* view = webkit_web_view_get_wpe_view(page.view);
+        wpe_toplevel_state_changed(wpe_view_get_toplevel(view), WPE_TOPLEVEL_STATE_ACTIVE);
+        wpe_view_focus_in(view);
+#else
+        gtk_window_present(page.window);
+        gtk_widget_grab_focus(GTK_WIDGET(page.view));
+#endif
+    }
     void reply(Id id, Json result = Json::object()) { output.send({{"id", id}, {"result", result}}); }
     void fail(Id id, const char* code, const std::string& message)
     {
@@ -225,8 +251,12 @@ class Host {
             else if (error)
                 g_error_free(error);
         }));
+#ifdef BRIMP_WPE
+        g_object_unref(page->view);
+#else
         gtk_window_destroy(page->window);
         g_object_unref(page->window);
+#endif
         event("Brimp.closed", {{"handle", handle}});
     }
     WebKitWebView* createPage(Page* opener = nullptr)
@@ -243,18 +273,32 @@ class Host {
         auto* view = WEBKIT_WEB_VIEW(opener
             ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", opener->view, "settings", settings, nullptr)
             : g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", context,
-                "is-controlled-by-automation", TRUE, "settings", settings, nullptr));
+                "is-controlled-by-automation", TRUE, "settings", settings,
+#ifdef BRIMP_WPE
+                "display", display,
+#endif
+                nullptr));
         g_object_unref(settings);
+#ifndef BRIMP_WPE
         auto* window = GTK_WINDOW(gtk_window_new());
         g_object_ref_sink(window);
         gtk_window_set_default_size(window, 1280, 720);
         gtk_window_set_child(window, GTK_WIDGET(view));
+#else
+        auto* native = webkit_web_view_get_wpe_view(view);
+        wpe_toplevel_resize(wpe_view_get_toplevel(native), 1280, 720);
+        wpe_view_set_visible(native, TRUE);
+#endif
         auto* registered = webkit_automation_session_register_web_view(automation, view);
         if (!registered)
             std::_Exit(70);
         std::string handle = registered;
         g_free(registered);
-        auto page = std::make_unique<Page>(Page { this, handle, view, window });
+        auto page = std::make_unique<Page>(Page { this, handle, view
+#ifndef BRIMP_WPE
+            , window
+#endif
+        });
         auto* p = page.get();
         pages.emplace(handle, std::move(page));
         g_signal_connect(view, "load-changed", G_CALLBACK((+[](WebKitWebView*, WebKitLoadEvent state, Page* p) {
@@ -281,7 +325,7 @@ class Host {
             p->host->event("Brimp.crashed", {{"handle", handle}});
             p->host->closePage(handle);
         })), p);
-        g_signal_connect(view, "create", G_CALLBACK((+[](WebKitWebView*, WebKitNavigationAction* action, Page* p) -> GtkWidget* {
+        g_signal_connect(view, "create", G_CALLBACK((+[](WebKitWebView*, WebKitNavigationAction* action, Page* p) -> WebKitWebView* {
             auto* child = p->host->createPage(p);
             const char* uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
             if (!uri || !*uri || !strcmp(uri, "about:blank")) {
@@ -295,10 +339,9 @@ class Host {
                     return G_SOURCE_REMOVE;
                 }, data, +[](gpointer raw) { delete static_cast<std::pair<Host*, std::string>*>(raw); });
             }
-            return GTK_WIDGET(child);
+            return child;
         })), p);
-        gtk_window_present(window);
-        gtk_widget_grab_focus(GTK_WIDGET(view));
+        focus(*p);
         if (opener) {
             p->popup = true;
             event("Brimp.popup", {{"opener", opener->handle}, {"handle", handle}});
@@ -333,6 +376,16 @@ public:
         libraryPath = actual;
         free(actual);
         free(expected);
+#ifdef BRIMP_WPE
+        display = wpe_display_headless_new();
+        GError* error = nullptr;
+        if (!wpe_display_connect(display, &error)) {
+            std::string message = error->message;
+            g_error_free(error);
+            g_object_unref(display);
+            throw std::runtime_error(message);
+        }
+#endif
         context = webkit_web_context_new();
         if (const char* root = g_getenv("BRIMP_WEBKIT_ROOT"))
             webkit_web_context_add_path_to_sandbox(context, root, TRUE);
@@ -361,14 +414,13 @@ public:
         Json params = message.value("params", Json::object());
         if (method.starts_with("Automation.")) {
             if (auto found = pages.find(params.value("handle", "")); found != pages.end()) {
-                gtk_window_present(found->second->window);
-                gtk_widget_grab_focus(GTK_WIDGET(found->second->view));
+                focus(*found->second);
             }
             sendAutomation(message);
             return;
         }
         if (method == "Brimp.hello") {
-            reply(id, {{"protocol", 1}, {"engine", "webkit"}, {"pid", getpid()}, {"framework", libraryPath}});
+            reply(id, {{"protocol", 1}, {"engine", engineName}, {"pid", getpid()}, {"framework", libraryPath}});
             return;
         }
         if (method == "Brimp.close") {
@@ -378,6 +430,9 @@ public:
             webkit_automation_session_disconnect_local(automation);
             g_object_unref(automation);
             g_object_unref(context);
+#ifdef BRIMP_WPE
+            g_object_unref(display);
+#endif
             reply(id);
             output.close();
             return;
@@ -517,7 +572,9 @@ int main()
     g_unsetenv("WEBKIT_INSPECTOR_SERVER");
     g_unsetenv("WEBKIT_INSPECTOR_HTTP_SERVER");
     try {
+#ifndef BRIMP_WPE
         gtk_init();
+#endif
         auto* host = new Host;
         std::thread([host] {
             for (;;) {

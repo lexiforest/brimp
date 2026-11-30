@@ -15,23 +15,31 @@ import brimp
 import pytest
 
 
-@pytest.fixture(params=["runtime", "webkit"])
+@pytest.fixture(params=["runtime", "webkit", "webkit-wpe"])
 def engine_options(request):
     options = {"engine": request.param, "plugins": [], "timeout": 15}
-    if request.param == "webkit":
-        executable = os.environ.get("BRIMP_WEBKIT_EXECUTABLE")
+    if request.param != "runtime":
+        executable = os.environ.get(
+            "BRIMP_WEBKIT_WPE_EXECUTABLE"
+            if request.param == "webkit-wpe"
+            else "BRIMP_WEBKIT_EXECUTABLE"
+        )
         if not executable:
             pytest.skip("BRIMP_WEBKIT_EXECUTABLE is not configured")
         options["executable_path"] = executable
     return options
 
 
-@pytest.fixture
-def webkit_options():
-    executable = os.environ.get("BRIMP_WEBKIT_EXECUTABLE")
+@pytest.fixture(params=["webkit", "webkit-wpe"])
+def webkit_options(request):
+    executable = os.environ.get(
+        "BRIMP_WEBKIT_WPE_EXECUTABLE"
+        if request.param == "webkit-wpe"
+        else "BRIMP_WEBKIT_EXECUTABLE"
+    )
     if not executable:
         pytest.skip("BRIMP_WEBKIT_EXECUTABLE is not configured")
-    return {"engine": "webkit", "executable_path": executable, "timeout": 15}
+    return {"engine": request.param, "executable_path": executable, "timeout": 15}
 
 
 @pytest.fixture(scope="module")

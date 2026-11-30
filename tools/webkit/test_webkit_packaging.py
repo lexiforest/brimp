@@ -61,11 +61,18 @@ def runtime(tmp_path, monkeypatch):
         member.size = len(data)
         member.mode = 0o755
         bundle.addfile(member, io.BytesIO(data))
+        member = tarfile.TarInfo("runtime/brimp-webkit-wpe")
+        data = b"#!/bin/sh\necho packaged-wpe\n"
+        member.size = len(data)
+        member.mode = 0o755
+        bundle.addfile(member, io.BytesIO(data))
         link = tarfile.TarInfo("runtime/link")
         link.type = tarfile.SYMTYPE
         link.linkname = "brimp-webkit"
         bundle.addfile(link)
-    (package / "runtime.json").write_text(json.dumps({"sha256": digest(archive)}))
+    (package / "runtime.json").write_text(
+        json.dumps({"sha256": digest(archive), "engines": ["webkit", "webkit-wpe"]})
+    )
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache with spaces"))
     return package
 
@@ -90,13 +97,18 @@ def test_path_traversal_is_rejected(runtime, tmp_path):
         member = tarfile.TarInfo("../../escaped")
         member.size = 1
         bundle.addfile(member, io.BytesIO(b"x"))
-    (runtime / "runtime.json").write_text(json.dumps({"sha256": digest(archive)}))
+    (runtime / "runtime.json").write_text(
+        json.dumps({"sha256": digest(archive), "engines": ["webkit"]})
+    )
     with pytest.raises(tarfile.FilterError):
         load_runtime(runtime / "__init__.py").executable_path()
     assert not (tmp_path / "escaped").exists()
 
 
-def test_node_installed_package_extracts_without_network(runtime, tmp_path):
+@pytest.mark.parametrize("engine", ["webkit", "webkit-wpe"])
+def test_node_installed_package_extracts_without_network(runtime, tmp_path, engine):
+    if engine == "webkit-wpe" and sys.platform != "linux":
+        pytest.skip("WPE requires Linux")
     if not shutil.which("node"):
         pytest.skip("Node.js is not installed")
     modules = tmp_path / "node_modules/@brimp"
@@ -112,12 +124,12 @@ def test_node_installed_package_extracts_without_network(runtime, tmp_path):
         [
             "node",
             "-e",
-            "const p=require('@brimp/webkit').executablePath(); console.log(require('node:child_process').execFileSync(p,{encoding:'utf8'}).trim());",
+            f"const p=require('@brimp/webkit').executablePath({json.dumps(engine)}); console.log(require('node:child_process').execFileSync(p,{{encoding:'utf8'}}).trim());",
         ],
         cwd=tmp_path,
         text=True,
     )
-    assert result.strip() == "packaged-engine"
+    assert result.strip() == ("packaged-wpe" if engine == "webkit-wpe" else "packaged-engine")
 
 
 def test_sdk_requires_relocation_and_integrity(tmp_path):
@@ -321,3 +333,97 @@ def test_macos_sdk_requires_requested_deployment_target(tmp_path, minimum):
     else:
         with pytest.raises(RuntimeError, match="rebuilt for macOS 26.0"):
             verify_sdk(sdk, "darwin-arm64")
+
+
+def test_wpe_selection_extracts_the_wpe_launcher(runtime, monkeypatch):
+    module = load_runtime(runtime / "__init__.py")
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    archive = runtime / "runtime.tar.xz"
+    with tarfile.open(archive, "w:xz") as bundle:
+        for name in ("brimp-webkit", "brimp-webkit-wpe"):
+            data = f"#!/bin/sh\necho {name}\n".encode()
+            member = tarfile.TarInfo("runtime/" + name)
+            member.size = len(data)
+            member.mode = 0o755
+            bundle.addfile(member, io.BytesIO(data))
+    (runtime / "runtime.json").write_text(
+        json.dumps(
+            {
+                "sha256": digest(archive),
+                "engines": ["webkit", "webkit-wpe"],
+            }
+        )
+    )
+    wpe = Path(module.executable_path(engine="webkit-wpe"))
+    gtk = Path(module.executable_path())
+    assert wpe.parent == gtk.parent
+    assert subprocess.check_output([wpe], text=True) == "brimp-webkit-wpe\n"
+    assert subprocess.check_output([gtk], text=True) == "brimp-webkit\n"
+
+
+def test_wpe_requires_linux_and_a_bundled_wpe_engine(runtime, monkeypatch):
+    module = load_runtime(runtime / "__init__.py")
+    monkeypatch.setattr(module.sys, "platform", "darwin")
+    with pytest.raises(RuntimeError, match="requires Linux"):
+        module.executable_path(engine="webkit-wpe")
+    monkeypatch.setattr(module.sys, "platform", "linux")
+    metadata = json.loads((runtime / "runtime.json").read_text())
+    metadata["engines"] = ["webkit"]
+    (runtime / "runtime.json").write_text(json.dumps(metadata))
+    with pytest.raises(RuntimeError, match="does not include webkit-wpe"):
+        module.executable_path(engine="webkit-wpe")
+    with pytest.raises(ValueError, match="engine must be"):
+        module.executable_path(engine="unknown")
+
+
+def test_wpe_launcher_selects_wpe_libraries(tmp_path):
+    from package import launcher
+
+    launcher(tmp_path, "linux-x64", "wpe")
+    script = (tmp_path / "brimp-webkit-wpe").read_text()
+    assert "libWPEWebKit-2.0.so" in script
+    assert "libexec/wpe-webkit-2.0" in script
+    assert "brimp-webkit-wpe-host" in script
+    assert "webkitgtk" not in script
+    assert "xvfb" not in script.lower()
+
+
+@pytest.mark.parametrize("preexisting_hidden", [False, True])
+def test_distribution_restores_multiple_sdks_on_failure(tmp_path, monkeypatch, preexisting_hidden):
+    import test_distribution
+
+    sdks = [tmp_path / "gtk-sdk", tmp_path / "wpe-sdk"]
+    for sdk in sdks:
+        sdk.mkdir()
+        (sdk / "sentinel").write_text(sdk.name)
+    hidden = [sdk.with_name(sdk.name + ".distribution-test-hidden") for sdk in sdks]
+    if preexisting_hidden:
+        hidden[1].mkdir()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "test_distribution.py",
+            "--published",
+            "0.1.2",
+            "--base-wheels",
+            str(tmp_path),
+            "--hide-sdk",
+            str(sdks[0]),
+            "--hide-sdk",
+            str(sdks[1]),
+        ],
+    )
+
+    def fail_install(*args, **kwargs):
+        assert all(not sdk.exists() for sdk in sdks)
+        assert all(path.is_dir() for path in hidden)
+        raise RuntimeError("test installation failure")
+
+    monkeypatch.setattr(test_distribution.venv.EnvBuilder, "create", fail_install)
+    with pytest.raises(RuntimeError, match="Refusing to overwrite|test installation failure"):
+        test_distribution.main()
+    for sdk in sdks:
+        assert (sdk / "sentinel").read_text() == sdk.name
+    assert not hidden[0].exists()
+    assert hidden[1].exists() == preexisting_hidden

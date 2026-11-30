@@ -34,18 +34,23 @@ impl Session {
             "runtime" => {
                 if executable.is_some() {
                     return Err(AutomationError::InvalidInput(
-                        "executable_path requires engine='webkit'".into(),
+                        "executable_path requires a WebKit engine".into(),
                     ));
                 }
                 Self::Runtime(native::Session::new(options)?)
             }
-            "webkit" => Self::WebKit(webkit::Session::new(
+            "webkit" | "webkit-wpe" => Self::WebKit(webkit::Session::new(
                 options,
-                executable.unwrap_or(Path::new("brimp-webkit")),
+                executable.unwrap_or(Path::new(if engine == "webkit-wpe" {
+                    "brimp-webkit-wpe"
+                } else {
+                    "brimp-webkit"
+                })),
+                engine,
             )?),
             _ => {
                 return Err(AutomationError::InvalidInput(
-                    "engine must be 'runtime' or 'webkit'".into(),
+                    "engine must be 'runtime', 'webkit' or 'webkit-wpe'".into(),
                 ));
             }
         };

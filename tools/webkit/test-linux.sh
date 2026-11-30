@@ -2,9 +2,13 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
-export BRIMP_WEBKIT_EXECUTABLE
-BRIMP_WEBKIT_EXECUTABLE=$(realpath "${1:?usage: test-linux.sh HOST_EXECUTABLE}")
-[[ -x "$BRIMP_WEBKIT_EXECUTABLE" ]]
+executable=$(realpath "${1:?usage: test-linux.sh HOST_EXECUTABLE}")
+[[ -x "$executable" ]]
+if [[ ${BRIMP_WEBKIT_PORT:-gtk} == wpe ]]; then
+    export BRIMP_WEBKIT_WPE_EXECUTABLE="$executable"
+else
+    export BRIMP_WEBKIT_EXECUTABLE="$executable"
+fi
 cd "$root"
 export PYTHONPATH="$root/bindings/python/python"
 # Exercise the runtime's automatic bootstrap, even when invoked on a desktop.

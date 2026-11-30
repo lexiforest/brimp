@@ -63,10 +63,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=TARGETS, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--port", choices=["gtk", "wpe"], default="gtk")
     args = parser.parse_args()
     config = json.loads(CONFIG.read_text())
     version = config["tag"].removeprefix("webkit-v-")
-    filename = f"webkit-v{version}.{TARGETS[args.target]}.tar.gz"
+    if args.port == "wpe" and args.target != "linux-x64":
+        parser.error("WPE requires Linux")
+    name = "webkit-wpe" if args.port == "wpe" else "webkit"
+    filename = f"{name}-v{version}.{TARGETS[args.target]}.tar.gz"
     base = f"https://github.com/{config['repository']}/releases/download/{config['tag']}"
     args.output.mkdir(parents=True, exist_ok=False)
     checksums = urllib.request.urlopen(base + "/SHA256SUMS", timeout=60).read().decode()
@@ -92,7 +96,9 @@ def main():
 
     if path := os.environ.get("GITHUB_ENV"):
         with open(path, "a") as output:
-            output.write(f"BRIMP_WEBKIT_SDK={sdk.resolve()}\n")
+            output.write(
+                f"{'BRIMP_WEBKIT_WPE_SDK' if args.port == 'wpe' else 'BRIMP_WEBKIT_SDK'}={sdk.resolve()}\n"
+            )
 
 
 if __name__ == "__main__":

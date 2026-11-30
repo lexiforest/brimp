@@ -35,8 +35,8 @@ def metadata(root, tag):
         "Summary: Bundled WebKit engine for Brimp\nRequires-Python: >=3.11.4\n"
         "License: See bundled third-party notices\n"
         "Project-URL: Source, https://github.com/lexiforest/brimp\n\n"
-        "Native engine with bundled third-party notices. Linux requires Xvfb or a display, "
-        "D-Bus, bubblewrap, xdg-dbus-proxy, fonts and graphics drivers.\n"
+        "Native engine with bundled third-party notices. Linux requires D-Bus, bubblewrap, "
+        "xdg-dbus-proxy, fonts and graphics drivers. GTK also requires Xvfb or a display.\n"
     )
     (info / "WHEEL").write_text(
         f"Wheel-Version: 1.0\nGenerator: brimp\nRoot-Is-Purelib: false\nTag: py3-none-{tag}\n"
@@ -53,19 +53,22 @@ def wheel(root, output, tag):
     return path
 
 
-def launcher(runtime, target):
+def launcher(runtime, target, port="gtk"):
     common = '#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
+    name = "brimp-webkit-wpe" if port == "wpe" else "brimp-webkit"
     if target == "linux-x64":
-        common += """export LD_LIBRARY_PATH="$root/lib:$root/../brimp_webkit.libs"
+        api = "wpe-webkit-2.0" if port == "wpe" else "webkitgtk-6.0"
+        library = "libWPEWebKit-2.0.so" if port == "wpe" else "libwebkitgtk-6.0.so"
+        common += f"""export LD_LIBRARY_PATH="$root/lib:$root/../brimp_webkit.libs"
 export BRIMP_WEBKIT_ROOT="$(dirname -- "$root")"
-export BRIMP_WEBKIT_LIBRARY="$root/lib/libwebkitgtk-6.0.so"
-export WEBKIT_EXEC_PATH="$root/libexec/webkitgtk-6.0"
-export WEBKIT_INJECTED_BUNDLE_PATH="$root/lib/webkitgtk-6.0/injected-bundle"
+export BRIMP_WEBKIT_LIBRARY="$root/lib/{library}"
+export WEBKIT_EXEC_PATH="$root/libexec/{api}"
+export WEBKIT_INJECTED_BUNDLE_PATH="$root/lib/{api}/injected-bundle"
 """
     else:
         common += 'export DYLD_FRAMEWORK_PATH="$root/lib"\nexport DYLD_LIBRARY_PATH="$root/lib"\n'
-    path = runtime / "brimp-webkit"
-    path.write_text(common + 'exec "$root/brimp-webkit-host" "$@"\n')
+    path = runtime / name
+    path.write_text(common + f'exec "$root/{name}-host" "$@"\n')
     path.chmod(0o755)
 
 
@@ -196,6 +199,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--wpe-sdk", type=Path, help="also bundle the Linux WPE SDK")
     parser.add_argument(
         "--development-sdk",
         action="store_true",
@@ -207,6 +211,14 @@ def main():
     ]
     sdk = args.sdk.resolve()
     manifest = verify_sdk(sdk, target, release=not args.development_sdk)
+    wpe_manifest = None
+    if args.wpe_sdk:
+        if target != "linux-x64":
+            parser.error("--wpe-sdk requires Linux")
+        args.wpe_sdk = args.wpe_sdk.resolve()
+        wpe_manifest = verify_sdk(args.wpe_sdk, target, release=not args.development_sdk)
+        if wpe_manifest.get("port") != "wpe":
+            parser.error("--wpe-sdk must contain a WPE SDK")
     output = args.out.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="brimp-webkit-package-") as directory:
@@ -245,6 +257,35 @@ def main():
         shutil.copy2(ROOT / "LICENSE", runtime / "LICENSE")
         shutil.copy2(sdk / "manifest.json", runtime / "sdk-manifest.json")
         launcher(runtime, target)
+        if args.wpe_sdk:
+            wpe_build_sdk = work / "wpe-sdk"
+            shutil.copytree(args.wpe_sdk, wpe_build_sdk, symlinks=True)
+            for path in (wpe_build_sdk / "lib/pkgconfig").glob("*.pc"):
+                path.write_text(
+                    path.read_text().replace(wpe_manifest["install_prefix"], str(wpe_build_sdk))
+                )
+            run(
+                sys.executable,
+                ROOT / "tools/webkit/build.py",
+                "--sdk",
+                wpe_build_sdk,
+                "--port",
+                "wpe",
+                "--output",
+                host,
+                env=build_environment,
+            )
+            for name in ("lib", "libexec", "share"):
+                if (args.wpe_sdk / name).is_dir():
+                    shutil.copytree(
+                        args.wpe_sdk / name, runtime / name, symlinks=True, dirs_exist_ok=True
+                    )
+            shutil.rmtree(runtime / "lib/pkgconfig", ignore_errors=True)
+            for path in runtime.rglob("*.a"):
+                path.unlink()
+            shutil.copy2(host / "brimp-webkit-wpe-host", runtime)
+            shutil.copy2(args.wpe_sdk / "manifest.json", runtime / "wpe-sdk-manifest.json")
+            launcher(runtime, target, "wpe")
         if target == "linux-x64":
             stage, tag = repair_linux(stage, work)
         else:
@@ -261,12 +302,21 @@ def main():
                 runtime_environment,
                 ["dbus-run-session", "--", "xvfb-run", "-a"] if target == "linux-x64" else [],
             )
+            if args.wpe_sdk:
+                verify(
+                    stage / "runtime/brimp-webkit-wpe",
+                    stage,
+                    parser,
+                    runtime_environment,
+                    ["dbus-run-session", "--"],
+                )
         payload = output / f"brimp-webkit-{version()}-{target}.tar.xz"
         with tarfile.open(payload, "w:xz", preset=6) as archive:
             for path in sorted(stage.iterdir()):
                 archive.add(path, arcname=path.name)
         provenance = {
             "version": version(),
+            "engines": ["webkit", *(["webkit-wpe"] if args.wpe_sdk else [])],
             "target": target,
             "sha256": digest(payload),
             "sdk_tag": manifest["tag"],
@@ -282,6 +332,7 @@ def main():
         info = metadata(python, tag)
         (info / "entry_points.txt").write_text(
             "[console_scripts]\nbrimp-webkit = brimp_webkit:main\n"
+            + ("brimp-webkit-wpe = brimp_webkit:main_wpe\n" if args.wpe_sdk else "")
         )
         shutil.copy2(ROOT / "LICENSE", info / "LICENSE")
         wheel(python, output, tag)

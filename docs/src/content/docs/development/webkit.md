@@ -73,7 +73,7 @@ sudo apt-get install clang pkg-config nlohmann-json3-dev libgtk-4-dev libsoup-3.
 python3 tools/webkit/build.py --sdk /opt/brimp/sdk/webkit-curl
 ```
 
-The builder compiles `main-gtk.cpp`, creates `target/webkit/brimp-webkit`, and
+The builder compiles `main-glib.cpp`, creates `target/webkit/brimp-webkit`, and
 checks the loaded library through a real protocol handshake under Xvfb. Keep
 the SDK at its installation prefix, including its browser subprocesses and
 resources. The launcher selects that SDK's libraries and directly executes the
@@ -135,8 +135,8 @@ cookies and browser storage.
 
 The host presents the Safari application token, hides
 `navigator.webdriver` (the Cocoa policy on macOS and
-`WebKitSettings:navigator-webdriver-enabled` on GTK), and uses a screen-sized
-visible window rather than the common 1280x720 hidden-rectangle default.
+`WebKitSettings:navigator-webdriver-enabled` on GTK/WPE). GTK uses a screen-sized
+visible window; WPE uses a 1280×720 headless view.
 
 WebKit sessions default to an empty plugin list. Runtime subsystem plugins,
 profiles, identity overrides, logical clocks, diagnostics and persistent
@@ -194,3 +194,43 @@ The engine's separate `Tools/Scripts/linux-webkit/test.sh` verifies the HTTP,
 TLS, HTTP/2, proxy and WebSocket transport against the installed SDK. Both
 levels of tests are needed: an engine build alone does not validate Brimp's
 `engine="webkit"` integration.
+
+## Linux WPE
+
+`engine="webkit-wpe"` selects the WPE 2.0 headless port on Linux. It shares
+Brimp's WebKit protocol, curl-impersonate transport and page API. It uses WPE's
+native headless display and requires no X server or Wayland compositor.
+The runtime supplies a private D-Bus session and runtime directory when needed.
+
+Build the fork with `BRIMP_WEBKIT_PORT=wpe` using the
+[Linux development runner](https://github.com/lexiforest/brimp/blob/main/tools/linux/README.md),
+then build the embedding host:
+
+```sh
+python3 tools/webkit/build.py --port wpe --sdk /opt/brimp/development/sdk/webkit-wpe-curl
+```
+
+```python
+import brimp
+
+with brimp.Session(
+    engine="webkit-wpe",
+    executable_path="target/webkit/brimp-webkit-wpe",
+) as session:
+    page = session.get("https://example.com")
+    print(page.html())
+```
+
+Node uses `createSession({ engine: 'webkit-wpe', executablePath: '/absolute/path/to/brimp-webkit-wpe' })`.
+Run the shared Python/Node contracts with
+`BRIMP_WEBKIT_PORT=wpe bash tools/webkit/test-linux.sh target/webkit/brimp-webkit-wpe`.
+
+To bundle both Linux backends, build both SDKs on Ubuntu 24.04 for the
+companion's `manylinux_2_39` baseline, then pass the separately packaged WPE SDK with
+`tools/webkit/package.py --sdk <gtk-sdk> --wpe-sdk <wpe-sdk> --out <directory>`.
+The companion locators accept `brimp_webkit.executable_path(engine="webkit-wpe")`
+and `require('@brimp/webkit').executablePath('webkit-wpe')`; Brimp calls these
+automatically when `executable_path`/`executablePath` is omitted. A package
+without WPE reports that the engine is unavailable. The pinned post12 SDK
+release adds these WPE artifacts. Until it is published, use the source build.
+Linux companion releases bundle and test both backends.

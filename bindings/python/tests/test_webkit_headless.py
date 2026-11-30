@@ -25,11 +25,21 @@ def runtime_directories():
     return list(Path(tempfile.gettempdir()).glob(f"brimp-runtime-{os.getpid()}-*"))
 
 
-def probe(scenario):
+def probe(scenario, engine):
+    if scenario == "cloexec-stderr":
+        import fcntl
+
+        fcntl.fcntl(2, fcntl.F_SETFD, fcntl.FD_CLOEXEC)
+        scenario = "shared"
     options = {
-        "engine": "webkit",
-        "executable_path": os.environ["BRIMP_WEBKIT_EXECUTABLE"],
+        "engine": engine,
+        "executable_path": os.environ[
+            "BRIMP_WEBKIT_WPE_EXECUTABLE" if engine == "webkit-wpe" else "BRIMP_WEBKIT_EXECUTABLE"
+        ],
     }
+    if engine == "webkit-wpe":
+        # A WPE session must work even when no X server can be started.
+        os.environ["BRIMP_WEBKIT_XVFB"] = "/brimp-test-missing/Xvfb"
     if scenario != "shared":
         if scenario == "missing-xvfb":
             os.environ["BRIMP_WEBKIT_XVFB"] = "/brimp-test-missing/Xvfb"
@@ -50,7 +60,7 @@ def probe(scenario):
         sessions = list(pool.map(lambda _: brimp.Session(**options), range(2)))
     try:
         helpers = {pid: Path(f"/proc/{pid}/comm").read_text().strip() for pid in children()}
-        assert list(helpers.values()).count("Xvfb") == 1
+        assert list(helpers.values()).count("Xvfb") == (0 if engine == "webkit-wpe" else 1)
         assert list(helpers.values()).count("dbus-daemon") == 1
         helper_pids = {pid for pid, name in helpers.items() if name in {"Xvfb", "dbus-daemon"}}
         directories = runtime_directories()
@@ -79,9 +89,16 @@ def probe(scenario):
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux WebKit bootstrap")
-@pytest.mark.parametrize("scenario", ["shared", "missing-xvfb", "missing-dbus", "host-failure"])
-def test_headless_bootstrap(scenario):
-    if not os.environ.get("BRIMP_WEBKIT_EXECUTABLE"):
+@pytest.mark.parametrize(
+    "scenario", ["shared", "cloexec-stderr", "missing-xvfb", "missing-dbus", "host-failure"]
+)
+@pytest.mark.parametrize("engine", ["webkit", "webkit-wpe"])
+def test_headless_bootstrap(scenario, engine):
+    if engine == "webkit-wpe" and scenario == "missing-xvfb":
+        pytest.skip("WPE does not use Xvfb")
+    if not os.environ.get(
+        "BRIMP_WEBKIT_WPE_EXECUTABLE" if engine == "webkit-wpe" else "BRIMP_WEBKIT_EXECUTABLE"
+    ):
         pytest.skip("BRIMP_WEBKIT_EXECUTABLE is not configured")
     environment = {
         key: value
@@ -90,7 +107,7 @@ def test_headless_bootstrap(scenario):
         and not key.startswith(("BRIMP_WEBKIT_HEADLESS", "BRIMP_WEBKIT_XVFB", "BRIMP_WEBKIT_DBUS"))
     }
     result = subprocess.run(
-        [sys.executable, __file__, scenario],
+        [sys.executable, __file__, scenario, engine],
         env=environment,
         check=False,
         capture_output=True,
@@ -101,4 +118,4 @@ def test_headless_bootstrap(scenario):
 
 
 if __name__ == "__main__":
-    probe(sys.argv[1])
+    probe(sys.argv[1], sys.argv[2])

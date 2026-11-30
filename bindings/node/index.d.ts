@@ -99,8 +99,9 @@ export interface DiagnosticSummary {
   shapeDifferences: ShapeDifference[];
 }
 export interface SessionOptions {
-  engine?: 'runtime' | 'webkit';
-  /** WebKit helper executable; defaults to brimp-webkit on PATH. */
+  /** Select the JavaScript runtime, platform WebKit, or Linux headless WPE. */
+  engine?: 'runtime' | 'webkit' | 'webkit-wpe';
+  /** WebKit helper executable; otherwise discovered in @brimp/webkit for the selected engine. */
   executablePath?: string;
   /** Persist origin localStorage, CacheStorage and IndexedDB in this file. */
   storagePath?: string | null;

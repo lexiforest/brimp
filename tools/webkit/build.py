@@ -1,4 +1,4 @@
-"""Build the WebKit host against a selected macOS checkout or Linux GTK SDK."""
+"""Build the WebKit host against a selected macOS checkout or Linux GTK/WPE SDK."""
 
 import argparse
 import json
@@ -19,14 +19,19 @@ def main():
     source.add_argument("--webkit", type=Path, help="built macOS WebKit checkout")
     source.add_argument("--sdk", type=Path, help="extracted WebKit release SDK")
     parser.add_argument("--output", type=Path, default=Path("target/webkit"))
+    parser.add_argument(
+        "--port", choices=["gtk", "wpe"], default="gtk", help="Linux embedding port"
+    )
     args = parser.parse_args()
     if platform.system() == "Linux":
         if not args.sdk:
-            parser.error("Linux requires --sdk pointing to the installed WebKitGTK SDK")
+            parser.error("Linux requires --sdk pointing to the installed GTK or WPE SDK")
         build_linux(args, parser)
         return
     if platform.system() != "Darwin":
         parser.error("WebKit hosts support macOS and Linux")
+    if args.port == "wpe":
+        parser.error("WPE requires Linux")
     if args.sdk:
         build_macos(args.sdk.resolve() / "lib", args.output.resolve(), parser)
         return
@@ -84,24 +89,36 @@ def build_macos(frameworks, output, parser):
 
 def build_linux(args, parser):
     sdk = args.sdk.resolve()
-    library = sdk / "lib/libwebkitgtk-6.0.so"
+    wpe = args.port == "wpe"
+    package = "wpe-webkit-2.0" if wpe else "webkitgtk-6.0"
+    library = sdk / ("lib/libWPEWebKit-2.0.so" if wpe else "lib/libwebkitgtk-6.0.so")
+    name = "brimp-webkit-wpe" if wpe else "brimp-webkit"
+    runtime = "wpe-webkit-2.0" if wpe else "webkitgtk-6.0"
     if not library.is_file():
-        parser.error(f"Missing WebKitGTK library: {library}")
+        parser.error(f"Missing WebKit library: {library}")
     environment = dict(os.environ)
     environment["PKG_CONFIG_PATH"] = str(sdk / "lib/pkgconfig")
     prefix = subprocess.check_output(
-        ["pkg-config", "--variable=prefix", "webkitgtk-6.0"], env=environment, text=True
+        ["pkg-config", "--variable=prefix", package], env=environment, text=True
     ).strip()
     if Path(prefix).resolve() != sdk:
         parser.error(f"pkg-config selected {prefix}, expected {sdk}")
     flags = shlex.split(
         subprocess.check_output(
-            ["pkg-config", "--cflags", "--libs", "webkitgtk-6.0"], env=environment, text=True
+            [
+                "pkg-config",
+                "--cflags",
+                "--libs",
+                package,
+                *(["wpe-platform-headless-2.0"] if wpe else []),
+            ],
+            env=environment,
+            text=True,
         )
     )
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    binary = output / "brimp-webkit-host"
+    binary = output / f"{name}-host"
     subprocess.run(
         [
             os.environ.get("CXX", "clang++"),
@@ -110,7 +127,8 @@ def build_linux(args, parser):
             "-g",
             "-Wall",
             "-Wextra",
-            str(Path(__file__).with_name("main-gtk.cpp")),
+            *(["-DBRIMP_WPE=1"] if wpe else []),
+            str(Path(__file__).with_name("main-glib.cpp")),
             "-o",
             str(binary),
             *flags,
@@ -120,24 +138,29 @@ def build_linux(args, parser):
         env=environment,
         check=True,
     )
-    launcher = output / "brimp-webkit"
+    launcher = output / name
     launcher.write_text(
         "#!/bin/sh\n"
         f"export LD_LIBRARY_PATH={shlex.quote(str(sdk / 'lib'))}"
         "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\n"
         f"export BRIMP_WEBKIT_ROOT={shlex.quote(str(sdk))}\n"
-        f"export WEBKIT_EXEC_PATH={shlex.quote(str(sdk / 'libexec/webkitgtk-6.0'))}\n"
-        f"export WEBKIT_INJECTED_BUNDLE_PATH={shlex.quote(str(sdk / 'lib/webkitgtk-6.0/injected-bundle'))}\n"
+        f"export WEBKIT_EXEC_PATH={shlex.quote(str(sdk / 'libexec' / runtime))}\n"
+        f"export WEBKIT_INJECTED_BUNDLE_PATH={shlex.quote(str(sdk / 'lib' / runtime / 'injected-bundle'))}\n"
         f"export BRIMP_WEBKIT_LIBRARY={shlex.quote(str(library))}\n"
         f'exec {shlex.quote(str(binary))} "$@"\n'
     )
     launcher.chmod(0o755)
-    # A display is a host prerequisite. Use a private virtual display only for
-    # this build verification; the launcher itself execs the host directly so
-    # its PID and lifetime are owned by the Rust transport.
+    # GTK verification needs a virtual display; WPE only needs the session bus.
+    # The launcher execs the host directly so Rust owns its PID and lifetime.
     with tempfile.TemporaryDirectory(prefix="brimp-webkit-verify-") as temporary:
         environment.update(XDG_RUNTIME_DIR=temporary, GTK_A11Y="none", LIBGL_ALWAYS_SOFTWARE="1")
-        verify(launcher, sdk, parser, environment, ["dbus-run-session", "--", "xvfb-run", "-a"])
+        verify(
+            launcher,
+            sdk,
+            parser,
+            environment,
+            ["dbus-run-session", "--", *([] if wpe else ["xvfb-run", "-a"])],
+        )
     print(launcher)
 
 

@@ -353,14 +353,19 @@ jobs:
       - name: Download verified WebKit SDK
         if: needs.verify.outputs.package == 'webkit'
         run: python tools/webkit/download.py --target '${{ matrix.target }}' --output .native/webkit-release
+      - name: Download verified WPE SDK
+        if: runner.os == 'Linux' && needs.verify.outputs.package == 'webkit'
+        run: python tools/webkit/download.py --target linux-x64 --port wpe --output .native/webkit-wpe-release
       - name: Build host and package engine
         if: needs.verify.outputs.package == 'webkit'
         shell: bash
         run: |
+          engines=()
           if [ "$RUNNER_OS" = Linux ]; then
             export CXX=clang++-18
+            engines=(--wpe-sdk "$BRIMP_WEBKIT_WPE_SDK")
           fi
-          python tools/webkit/package.py --sdk "$BRIMP_WEBKIT_SDK" --out dist/webkit
+          python tools/webkit/package.py --sdk "$BRIMP_WEBKIT_SDK" "${engines[@]}" --out dist/webkit
       - name: Download base Python wheel
         uses: actions/download-artifact@v4
         with:
@@ -386,10 +391,14 @@ jobs:
         run: |
           if [ "$RELEASE_PACKAGE" = webkit ]; then
             companion=(--dist dist/webkit --hide-sdk "$BRIMP_WEBKIT_SDK" --base-node dist/base-node)
+            if [ "$RUNNER_OS" = Linux ]; then
+              companion+=(--hide-sdk "$BRIMP_WEBKIT_WPE_SDK")
+            fi
           else
             companion=(--published "$WEBKIT_VERSION")
           fi
           if [ "$RUNNER_OS" = Linux ]; then
+            companion+=(--wpe)
             docker build -f tools/webkit/runtime.Dockerfile \
               --build-arg TEST_UID="$(id -u)" -t brimp-webkit-runtime-test tools/webkit
             # Nested user namespaces are needed by WebKit's own process sandbox.

@@ -3,6 +3,12 @@ set -euo pipefail
 
 [[ $# == 3 ]] || { echo 'Usage: run.sh {doctor|engine|bindings|host|test|all} WEBKIT_SOURCE WORK_DIRECTORY' >&2; exit 2; }
 stage=$1
+export BRIMP_WEBKIT_PORT=${BRIMP_WEBKIT_PORT:-gtk}
+case "$BRIMP_WEBKIT_PORT" in
+    gtk) engine=webkit-curl; host=brimp-webkit ;;
+    wpe) engine=webkit-wpe-curl; host=brimp-webkit-wpe ;;
+    *) echo "Unknown WebKit port: $BRIMP_WEBKIT_PORT" >&2; exit 2 ;;
+esac
 case "$stage" in doctor|engine|bindings|host|test|all) ;; *) echo "Unknown stage: $stage" >&2; exit 2 ;; esac
 [[ $EUID -ne 0 ]] || { echo 'Run as the development user (brimp by default).' >&2; exit 1; }
 # shellcheck source=/dev/null
@@ -40,7 +46,7 @@ run_stage() {
             ;;
         engine)
             bash "$webkit/Tools/Scripts/linux-webkit/build.sh" "$webkit" "$work"
-            bash "$webkit/Tools/Scripts/linux-webkit/test.sh" "$work/sdk/webkit-curl" "$work/sdk/curl-impersonate-2.3.2"
+            bash "$webkit/Tools/Scripts/linux-webkit/test.sh" "$work/sdk/$engine" "$work/sdk/curl-impersonate-2.3.2"
             ;;
         bindings)
             "$PYTHON" scripts/prepare_native.py --target x86_64-unknown-linux-gnu \
@@ -50,11 +56,11 @@ run_stage() {
             "$PYTHON" bindings/prepare_local.py --release
             ;;
         host)
-            "$PYTHON" tools/webkit/build.py --sdk "$work/sdk/webkit-curl"
+            "$PYTHON" tools/webkit/build.py --port "$BRIMP_WEBKIT_PORT" --sdk "$work/sdk/$engine"
             ;;
         test)
             native_environment
-            bash tools/webkit/test-linux.sh "$root/target/webkit/brimp-webkit"
+            bash tools/webkit/test-linux.sh "$root/target/webkit/$host"
             ;;
     esac
 }

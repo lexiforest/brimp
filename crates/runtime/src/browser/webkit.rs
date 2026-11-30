@@ -57,7 +57,12 @@ pub struct Session {
     pages: Mutex<HashMap<String, Page>>,
 }
 impl Session {
-    pub fn new(options: SessionOptions, executable: &Path) -> Result<Arc<Self>> {
+    pub fn new(options: SessionOptions, executable: &Path, engine: &str) -> Result<Arc<Self>> {
+        if engine == "webkit-wpe" && !cfg!(target_os = "linux") {
+            return Err(AutomationError::InvalidInput(
+                "webkit-wpe requires Linux".into(),
+            ));
+        }
         if !options.plugins.is_empty() {
             return unsupported("runtime subsystem plugins; use plugins=[]");
         }
@@ -95,7 +100,7 @@ impl Session {
             .map_err(|error| AutomationError::InvalidInput(error.to_string()))?;
         }
         let session = Arc::new(Self {
-            transport: Transport::launch(executable, impersonation.as_deref())?,
+            transport: Transport::launch(executable, impersonation.as_deref(), engine)?,
             options,
             pages: Mutex::new(HashMap::new()),
         });

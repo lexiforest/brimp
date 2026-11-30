@@ -66,19 +66,26 @@ fn read_message(reader: &mut impl Read) -> std::io::Result<Value> {
 }
 
 impl Transport {
-    pub fn launch(executable: &Path, impersonation: Option<&str>) -> Result<Self, AutomationError> {
+    pub fn launch(
+        executable: &Path,
+        impersonation: Option<&str>,
+        engine: &str,
+    ) -> Result<Self, AutomationError> {
         #[cfg(unix)]
-        let headless = super::headless::ensure()?;
+        let headless = super::headless::ensure(engine != "webkit-wpe")?;
         let mut command = Command::new(executable);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(std::io::stderr());
         #[cfg(unix)]
         if let Some(environment) = &headless {
             environment.apply(&mut command);
         }
-        // The Linux WebKitGTK network process reads this before creating curl
+        if engine == "webkit-wpe" {
+            command.env("LIBGL_ALWAYS_SOFTWARE", "1");
+        }
+        // The Linux WebKit network process reads this before creating curl
         // handles. macOS WebKit owns its transport, so the value is not used.
         if cfg!(target_os = "linux")
             && let Some(target) = impersonation
@@ -167,7 +174,7 @@ impl Transport {
             .map_err(|e| AutomationError::Transport(e.to_string()))?;
         let transport = Self(inner);
         let hello = transport.call("Brimp.hello", json!({}), Duration::from_secs(30))?;
-        if hello["protocol"] != 1 || hello["engine"] != "webkit" {
+        if hello["protocol"] != 1 || hello["engine"] != engine {
             return Err(AutomationError::Unsupported(
                 "incompatible WebKit helper protocol".into(),
             ));

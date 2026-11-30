@@ -4,11 +4,15 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createSession, Timeout } from '../index.js';
 
-for (const engine of ['runtime', 'webkit']) {
+for (const engine of ['runtime', 'webkit', 'webkit-wpe']) {
+  const executable =
+    engine === 'webkit-wpe'
+      ? process.env.BRIMP_WEBKIT_WPE_EXECUTABLE
+      : process.env.BRIMP_WEBKIT_EXECUTABLE;
   test(
     `${engine}: shared navigation, value, input and cancellation contract`,
     {
-      skip: engine === 'webkit' && !process.env.BRIMP_WEBKIT_EXECUTABLE,
+      skip: engine !== 'runtime' && !executable,
     },
     async () => {
       const body = Buffer.from(
@@ -26,7 +30,7 @@ for (const engine of ['runtime', 'webkit']) {
           engine,
           plugins: [],
           timeout: 15000,
-          executablePath: engine === 'webkit' ? process.env.BRIMP_WEBKIT_EXECUTABLE : undefined,
+          executablePath: engine !== 'runtime' ? executable : undefined,
         });
         const page = await session.newPage();
         await page.get(`http://127.0.0.1:${server.address().port}/`);

@@ -56,7 +56,7 @@ bash tools/linux/run.sh test ../WebKit /opt/brimp/development
 | `engine` | Call WebKit's own build recipe, then its network regression suite. |
 | `bindings` | Download pinned JSC/curl SDKs and build Python/Node extensions in this checkout. |
 | `host` | Compile the Brimp embedding host against the local WebKit SDK. |
-| `test` | Run Python/Node backend contracts with D-Bus and Xvfb. |
+| `test` | Run Python/Node backend contracts with D-Bus; GTK also uses Xvfb. |
 | `all` | Run `engine`, `bindings`, `host`, `test`, stopping on failure. |
 
 The engine recipe and its feature flags remain in the WebKit repository under
@@ -76,7 +76,34 @@ as portable release packages. Keep a separate work directory for optional
 Ubuntu 24.04 packaging checks; the release workflows remain authoritative for
 publishing.
 
-Validated natively on Ubuntu 26.04: setup and sandbox checks, fresh Brimp binding
-and host builds, 15 Python and 2 Node backend tests, and 15 engine network tests.
-The validation reused the existing native WebKit SDK; it did not repeat the
-full engine compilation.
+Validated natively on Ubuntu 26.04: setup and sandbox checks, a fresh WPE engine
+build, and fresh Brimp binding and GTK/WPE host builds. All 16 WPE network tests
+pass, including TLS fingerprints, HTTP/2, proxies and WebSockets. The SDK also
+passes these tests after relocation with its original install and build outputs
+hidden. The combined runtime/GTK/WPE suite passes 33 Python tests, with the
+GTK-only missing-Xvfb case skipped for WPE, and 3 Node tests.
+Python and Node companion extraction and automatic WPE discovery also pass
+using a native runtime bundle with its input SDK hidden and Xvfb unavailable.
+Portable Ubuntu 24.04 WPE companion wheels have not been validated here.
+
+## WPE headless backend
+
+Select `BRIMP_WEBKIT_PORT=wpe` for the same development stages. The engine is
+installed separately as `sdk/webkit-wpe-curl`, with its build in
+`build/webkit-wpe-curl`. GTK and WPE share the pinned curl build and cache.
+
+```sh
+BRIMP_WEBKIT_PORT=wpe bash tools/linux/run.sh all ../WebKit /opt/brimp/development
+```
+
+The WPE host is `target/webkit/brimp-webkit-wpe`. Use
+`brimp.Session(engine="webkit-wpe", executable_path="/absolute/path/to/brimp-webkit-wpe")`
+or `createSession({ engine: 'webkit-wpe', executablePath: '/absolute/path/to/brimp-webkit-wpe' })`.
+It uses the native WPE headless platform and starts only D-Bus/runtime-directory
+helpers when needed; it does not require Xvfb, X11 or Wayland.
+
+The November 2026 WPE development runner uses Linode `us-lax`,
+`g6-standard-16` (64 GB RAM, 16 vCPUs), image `linode/ubuntu26.04`.
+Builds run as `brimp`, with source checkouts under `/opt/brimp/src` and work
+under `/opt/brimp/development`. Provision with an SSH public key, then follow
+the setup procedure above. The VM is billable until deleted.

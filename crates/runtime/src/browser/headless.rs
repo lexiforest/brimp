@@ -3,7 +3,8 @@
 //! The GTK host needs an X11/Wayland display, a D-Bus session and a private
 //! runtime directory. Desktop sessions normally provide all three. Headless
 //! machines often provide none, so start a private Xvfb and session bus on
-//! demand and remove them when the last WebKit session closes.
+//! demand and remove them when the last WebKit session closes. WPE needs only
+//! the bus and runtime directory; its separate pool never starts Xvfb.
 
 use crate::runtime::AutomationError;
 use std::{
@@ -35,7 +36,7 @@ pub(super) struct Environment {
 ///
 /// `BRIMP_WEBKIT_HEADLESS=off` disables the bootstrap. `require` ignores an
 /// existing `DISPLAY`/`WAYLAND_DISPLAY` and session bus and starts private ones.
-pub(super) fn ensure() -> Result<Option<Arc<Environment>>, AutomationError> {
+pub(super) fn ensure(needs_display: bool) -> Result<Option<Arc<Environment>>, AutomationError> {
     if !cfg!(target_os = "linux") {
         return Ok(None);
     }
@@ -44,12 +45,16 @@ pub(super) fn ensure() -> Result<Option<Arc<Environment>>, AutomationError> {
         return Ok(None);
     }
     static SHARED: OnceLock<Mutex<Option<Weak<Environment>>>> = OnceLock::new();
-    let slot = SHARED.get_or_init(|| Mutex::new(None));
+    static WPE_SHARED: OnceLock<Mutex<Option<Weak<Environment>>>> = OnceLock::new();
+    let shared = if needs_display { &SHARED } else { &WPE_SHARED };
+    let slot = shared.get_or_init(|| Mutex::new(None));
     let mut slot = slot.lock().expect("headless environment lock poisoned");
     if let Some(environment) = slot.as_ref().and_then(Weak::upgrade) {
         return Ok(Some(environment));
     }
-    let Some(environment) = Environment::start(mode.eq_ignore_ascii_case("require"))? else {
+    let Some(environment) =
+        Environment::start(mode.eq_ignore_ascii_case("require"), needs_display)?
+    else {
         *slot = None;
         return Ok(None);
     };
@@ -59,13 +64,14 @@ pub(super) fn ensure() -> Result<Option<Arc<Environment>>, AutomationError> {
 }
 
 impl Environment {
-    fn start(require_private: bool) -> Result<Option<Self>, AutomationError> {
+    fn start(require_private: bool, needs_display: bool) -> Result<Option<Self>, AutomationError> {
         let display = nonempty("DISPLAY");
         let wayland = nonempty("WAYLAND_DISPLAY");
         let bus = nonempty("DBUS_SESSION_BUS_ADDRESS");
         let runtime_ok =
             env::var_os("XDG_RUNTIME_DIR").is_some_and(|path| Path::new(&path).is_dir());
-        let needs_display = require_private || (display.is_none() && wayland.is_none());
+        let needs_display =
+            needs_display && (require_private || (display.is_none() && wayland.is_none()));
         let needs_bus = require_private || bus.is_none();
         if !needs_display && !needs_bus && runtime_ok {
             return Ok(None);
@@ -124,6 +130,8 @@ impl Environment {
     }
 
     fn start_xvfb(&mut self) -> Result<(), AutomationError> {
+        // Duplicate stderr explicitly: Node can mark fd 2 close-on-exec, and
+        // Xvfb malfunctions if it starts with that standard descriptor closed.
         let binary = env::var_os(XVFB_ENV).unwrap_or_else(|| "Xvfb".into());
         let screen = env::var(XVFB_SCREEN_ENV).unwrap_or_else(|_| "1280x1024x24".to_owned());
         // Let Xvfb allocate and announce a ready display atomically. Probing
@@ -143,7 +151,7 @@ impl Environment {
                 ])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
+                .stderr(std::io::stderr())
                 .spawn()
                 .map_err(|error| {
                     AutomationError::Transport(format!(
@@ -169,7 +177,7 @@ impl Environment {
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(std::io::stderr());
         if let Some(directory) = &self.runtime_dir {
             command.env("XDG_RUNTIME_DIR", directory);
         }

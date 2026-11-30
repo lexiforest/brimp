@@ -1,7 +1,7 @@
 {
-  "version": "0.1.1",
+  "version": "0.1.2",
   "minimum_macos": "26.0",
   "repository": "lexiforest/brimp-webkit",
-  "tag": "webkit-v-27.2.post11",
+  "tag": "webkit-v-27.2.post12",
   "runtime_layout_version": 1
 }

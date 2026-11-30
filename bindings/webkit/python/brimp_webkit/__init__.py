@@ -11,14 +11,21 @@ import tempfile
 from pathlib import Path
 
 
-def executable_path() -> str:
+def executable_path(*, engine: str = "webkit") -> str:
     """Extract the bundled runtime atomically; no network access is performed."""
+    if engine not in ("webkit", "webkit-wpe"):
+        raise ValueError("engine must be 'webkit' or 'webkit-wpe'")
+    if engine == "webkit-wpe" and sys.platform != "linux":
+        raise RuntimeError("webkit-wpe requires Linux")
     package = Path(__file__).parent
     metadata = json.loads((package / "runtime.json").read_text())
+    name = "brimp-webkit-wpe" if engine == "webkit-wpe" else "brimp-webkit"
+    if engine not in metadata["engines"]:
+        raise RuntimeError(f"The bundled runtime does not include {engine}")
     archive = package / "runtime.tar.xz"
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "brimp/webkit"
     destination = cache / metadata["sha256"]
-    executable = destination / "runtime/brimp-webkit"
+    executable = destination / "runtime" / name
     if executable.is_file():
         return str(executable)
     with archive.open("rb") as source:
@@ -29,7 +36,7 @@ def executable_path() -> str:
     try:
         with tarfile.open(archive) as bundle:
             bundle.extractall(temporary, filter="data")
-        if not (temporary / "runtime/brimp-webkit").is_file():
+        if not (temporary / "runtime" / name).is_file():
             raise RuntimeError("The WebKit runtime has no launcher")
         try:
             temporary.rename(destination)
@@ -43,3 +50,7 @@ def executable_path() -> str:
 
 def main():
     os.execv(executable_path(), ["brimp-webkit", *sys.argv[1:]])
+
+
+def main_wpe():
+    os.execv(executable_path(engine="webkit-wpe"), ["brimp-webkit-wpe", *sys.argv[1:]])

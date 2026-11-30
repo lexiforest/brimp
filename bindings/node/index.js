@@ -170,7 +170,7 @@ export async function createSession({
     token,
   );
   try {
-    if (engine === 'webkit' && executablePath == null) {
+    if (['webkit', 'webkit-wpe'].includes(engine) && executablePath == null) {
       let enginePackage;
       try {
         enginePackage = require('@brimp/webkit');
@@ -181,7 +181,7 @@ export async function createSession({
           { cause },
         );
       }
-      executablePath = enginePackage.executablePath();
+      executablePath = enginePackage.executablePath(engine);
     }
     return new Session(
       await invoke(() =>

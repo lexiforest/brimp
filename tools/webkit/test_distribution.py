@@ -30,17 +30,20 @@ def main():
     parser.add_argument(
         "--base-node", type=Path, help="Node packages for testing a local companion"
     )
-    parser.add_argument("--hide-sdk", type=Path)
+    parser.add_argument("--hide-sdk", type=Path, action="append", default=[])
+    parser.add_argument("--wpe", action="store_true", help="require and test bundled WPE too")
     args = parser.parse_args()
     if args.dist and not args.base_node:
         parser.error("--dist requires --base-node")
-    sdk = args.hide_sdk.resolve() if args.hide_sdk else None
-    if sdk:
-        hidden = sdk.with_name(sdk.name + ".distribution-test-hidden")
-        if hidden.exists():
-            raise RuntimeError(f"Refusing to overwrite {hidden}")
-        sdk.rename(hidden)
+    hidden_sdks = []
     try:
+        for sdk in args.hide_sdk:
+            sdk = sdk.resolve()
+            hidden = sdk.with_name(sdk.name + ".distribution-test-hidden")
+            if hidden.exists():
+                raise RuntimeError(f"Refusing to overwrite {hidden}")
+            sdk.rename(hidden)
+            hidden_sdks.append((sdk, hidden))
         with tempfile.TemporaryDirectory(prefix="brimp-installed-") as directory:
             root = Path(directory)
             environment = {
@@ -86,6 +89,26 @@ def main():
                 text=True,
             ).strip()
             environment["BRIMP_WEBKIT_EXECUTABLE"] = executable
+            if args.wpe:
+                run(
+                    [
+                        python,
+                        "-c",
+                        "import brimp; s=brimp.Session(engine='webkit-wpe'); p=s.new_page(); assert p.evaluate('6*7') == 42; s.close()",
+                    ],
+                    root,
+                    environment,
+                )
+                environment["BRIMP_WEBKIT_WPE_EXECUTABLE"] = subprocess.check_output(
+                    [
+                        python,
+                        "-c",
+                        "import brimp_webkit; print(brimp_webkit.executable_path(engine='webkit-wpe'))",
+                    ],
+                    cwd=root,
+                    env=environment,
+                    text=True,
+                ).strip()
             shutil.copy2(
                 ROOT / "bindings/python/tests/test_browser_backend.py", root / "test_backend.py"
             )
@@ -96,7 +119,7 @@ def main():
                         {
                             "python": "passed",
                             "node": "not run: npm publishing is paused",
-                            "sdk_hidden": sdk is not None,
+                            "sdk_hidden": bool(hidden_sdks),
                             "published_companion": args.published,
                             "automatic_discovery": True,
                         }
@@ -137,6 +160,27 @@ def main():
                 text=True,
             ).strip()
             environment["BRIMP_WEBKIT_EXECUTABLE"] = executable
+            if args.wpe:
+                run(
+                    [
+                        "node",
+                        "--input-type=module",
+                        "-e",
+                        "import {createSession} from '@brimp/brimp'; const s=await createSession({engine:'webkit-wpe'}); try { const p=await s.newPage(); if(await p.evaluate('6*7')!==42) throw Error('evaluation failed'); } finally { await s.close(); }",
+                    ],
+                    root,
+                    environment,
+                )
+                environment["BRIMP_WEBKIT_WPE_EXECUTABLE"] = subprocess.check_output(
+                    [
+                        "node",
+                        "-e",
+                        "console.log(require('@brimp/webkit').executablePath('webkit-wpe'))",
+                    ],
+                    cwd=root,
+                    env=environment,
+                    text=True,
+                ).strip()
             contract = (
                 (ROOT / "bindings/node/test/browser-backend.test.mjs")
                 .read_text()
@@ -149,14 +193,14 @@ def main():
                     {
                         "python": "passed",
                         "node": "passed",
-                        "sdk_hidden": sdk is not None,
+                        "sdk_hidden": bool(hidden_sdks),
                         "published_companion": args.published,
                         "automatic_discovery": True,
                     }
                 )
             )
     finally:
-        if sdk:
+        for sdk, hidden in reversed(hidden_sdks):
             hidden.rename(sdk)
 
 

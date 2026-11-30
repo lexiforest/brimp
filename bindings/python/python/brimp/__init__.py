@@ -130,6 +130,9 @@ class Session(_Requests):
 
     Omit plugins for the browser defaults; an explicit list replaces that set.
     Pass plugins=[] for core-only execution.
+    engine="webkit" selects platform WebKit; engine="webkit-wpe" selects Linux
+    headless WPE. executable_path selects a host explicitly; otherwise the
+    matching engine is located in the brimp-webkit companion package.
 
     Use as a context manager to close all owned pages. timeout accepts numeric seconds,
     or None/zero to disable the deadline.
@@ -198,7 +201,7 @@ class Session(_Requests):
                 bound.append(plugin)
                 if dispose:
                     self._plugin_disposers.append(dispose)
-            if engine == "webkit" and executable_path is None:
+            if engine in ("webkit", "webkit-wpe") and executable_path is None:
                 try:
                     import brimp_webkit
                 except ModuleNotFoundError as error:
@@ -207,7 +210,11 @@ class Session(_Requests):
                     raise RuntimeError(
                         "The required brimp-webkit dependency is missing; reinstall brimp with dependencies"
                     ) from error
-                executable_path = brimp_webkit.executable_path()
+                executable_path = (
+                    brimp_webkit.executable_path(engine="webkit-wpe")
+                    if engine == "webkit-wpe"
+                    else brimp_webkit.executable_path()
+                )
             self._inner = _Session(
                 pairs,
                 _normalize_timeout(timeout),

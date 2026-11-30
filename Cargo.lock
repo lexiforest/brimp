@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "brimp-cli"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "brimp-net",
  "brimp-runtime",
@@ -215,14 +215,14 @@ dependencies = [
 
 [[package]]
 name = "brimp-jsc"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "brimp-lexbor"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "cc",
  "serde",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "brimp-net"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "bytes",
  "http",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "brimp-node"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "brimp-runtime",
  "napi",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "brimp-python"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "brimp-runtime",
  "pyo3",
@@ -269,7 +269,7 @@ dependencies = [
 
 [[package]]
 name = "brimp-runtime"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "async-trait",
  "base64",
