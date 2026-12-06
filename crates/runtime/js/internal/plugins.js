@@ -25,6 +25,7 @@ function installPlugins(descriptors, codec) {
       try {
         if (closed) throw new Error('plugin realm was closed');
         const allowed = new Set(descriptor.handlers);
+        const syncAllowed = new Set(descriptor.syncHandlers);
         functions[index] = (name) => {
           if (!allowed.has(name)) throw new TypeError(`unregistered host handler: ${name}`);
           return (...args) => host.call(name, ...args);
@@ -62,20 +63,16 @@ function installPlugins(descriptors, codec) {
           callSync(name, ...args) {
             if (typeof nativeSync !== 'function')
               throw new PublicError('Synchronous host calls are unavailable.', 'OperationError');
-            try {
-              codec.checkCall();
-            } catch (error) {
-              throw error;
-            }
+            codec.checkCall();
             if (closed && !disposing) throw new Error('plugin realm was closed');
-            if (!allowed.has(name)) throw new Error(`unregistered host handler: ${name}`);
+            if (!syncAllowed.has(name)) throw new Error(`unregistered host handler: ${name}`);
             const wire = encode(args);
             try {
               const result = nativeSync(index, name, JSON.stringify(wire.value));
               return decode(JSON.parse(result), index);
             } catch (error) {
               codec.release(wire);
-              throw error;
+              throw new PublicError('The operation failed.', 'OperationError');
             }
           },
           subscribe(channel, listener) {

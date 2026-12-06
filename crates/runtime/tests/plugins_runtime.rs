@@ -263,3 +263,72 @@ fn closing_session_cancels_pending_page_installation() {
     assert!(call.context.is_cancelled());
     call.completion.resolve(BridgeValue::Null);
 }
+
+#[test]
+fn synchronous_browser_api_delivers_events_and_reinstalls_after_navigation() {
+    use brimp_runtime::runtime::native::RequestOptions;
+    let disposals = Arc::new(AtomicUsize::new(0));
+    let count = disposals.clone();
+    let plugin = Plugin::new(
+        "custom-device",
+        r#"({global,host}) => {
+            global.deviceEvents = [];
+            host.subscribe('reading', value => deviceEvents.push(value));
+            Object.defineProperty(navigator, 'customReading', {
+                configurable: true, get() { return host.callSync('read'); }
+            });
+            global.pendingCall = () => navigator.customReading;
+            return () => host.callSync('dispose');
+        }"#,
+    )
+    .with_sync_handler(
+        "read",
+        Arc::new(|call| {
+            for value in [1., 2., 3.] {
+                call.context
+                    .emit("reading", BridgeValue::Number(value))
+                    .unwrap();
+            }
+            Ok(BridgeValue::Number(42.))
+        }),
+    )
+    .with_sync_handler(
+        "dispose",
+        Arc::new(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(BridgeValue::Null)
+        }),
+    );
+    let session = Session::with_resource_loader(
+        SessionOptions {
+            plugins: vec![plugin],
+            ..Default::default()
+        },
+        Arc::new(Fixture),
+    )
+    .unwrap();
+    let page = session.new_page().unwrap();
+    for navigation in [false, true] {
+        if navigation {
+            page.request("GET", "https://plugin.test/", RequestOptions::default())
+                .unwrap();
+            assert_eq!(page.evaluate("scriptSawPlugin").unwrap(), true);
+            assert_eq!(disposals.load(Ordering::SeqCst), 1);
+        }
+        assert_eq!(page.evaluate("navigator.customReading").unwrap(), 42);
+        assert_eq!(
+            page.evaluate("new Promise(resolve => setTimeout(() => resolve(deviceEvents), 0))")
+                .unwrap(),
+            serde_json::json!([1, 2, 3])
+        );
+        assert_eq!(
+            page.evaluate(
+                "Object.getOwnPropertyNames(globalThis).filter(k => k.startsWith('__brimp'))"
+            )
+            .unwrap(),
+            serde_json::json!([])
+        );
+    }
+    page.close().unwrap();
+    assert_eq!(disposals.load(Ordering::SeqCst), 2);
+}

@@ -7,7 +7,7 @@ enum Job {
     Event(Arc<Py<PyAny>>, u64, String),
     Route(Arc<Py<PyAny>>, brimp_runtime::runtime::routes::Route),
 }
-pub type Descriptor = (String, String, Vec<(String, Py<PyAny>)>);
+pub type Descriptor = (String, String, Vec<(String, Py<PyAny>)>, bool);
 
 /// One managed dispatcher per session; never execute Python on a page owner thread.
 pub struct Dispatcher(Mutex<Option<mpsc::Sender<Job>>>);
@@ -101,8 +101,12 @@ impl Dispatcher {
     pub fn plugins(self: &Arc<Self>, descriptors: Vec<Descriptor>) -> Vec<Plugin> {
         descriptors
             .into_iter()
-            .map(|(name, source, handlers)| {
+            .map(|(name, source, handlers, canvas_backend)| {
                 let mut plugin = Plugin::new(name, source);
+                if canvas_backend {
+                    plugin.realm_setup =
+                        Some(brimp_runtime::runtime::plugins::bundled::canvas_backend());
+                }
                 for (name, handler) in handlers {
                     let dispatcher = Arc::downgrade(self);
                     let handler = Arc::new(handler);

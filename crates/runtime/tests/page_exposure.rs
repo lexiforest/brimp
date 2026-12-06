@@ -158,54 +158,64 @@ fn plugin_apis_share_source_boundary_without_invoking_getters_or_freezing_pages(
 
 #[test]
 fn host_errors_are_diagnostic_only_and_installation_retains_details() {
-    let plugin = Plugin::new(
-        "private",
-        "({global,host}) => { global.fail = () => host.call('fail'); }",
-    )
-    .with_handler(
-        "fail",
-        Arc::new(|call| call.completion.reject("secret /private/host/path.py:42")),
-    );
-    let session = Session::new(SessionOptions {
-        plugins: vec![plugin],
-        ..Default::default()
-    })
-    .unwrap();
-    let page = session.new_page().unwrap();
-    let errors = Arc::new(Mutex::new(Vec::new()));
-    let target = errors.clone();
-    let _subscription = page
-        .on(
-            "error",
-            Arc::new(move |event| {
-                if let PageEvent::Error { message } = event {
-                    target.lock().unwrap().push(message);
-                }
-            }),
+    for method in ["call", "callSync"] {
+        let plugin = Plugin::new(
+            "private",
+            format!("({{global,host}}) => {{ global.fail = () => host.{method}('fail'); }}"),
         )
+        .with_handler(
+            "fail",
+            Arc::new(|call| call.completion.reject("secret /private/host/path.py:42")),
+        )
+        .with_sync_handler(
+            "fail",
+            Arc::new(|_| Err("secret /private/host/path.py:42".into())),
+        );
+        let session = Session::new(SessionOptions {
+            plugins: vec![plugin],
+            ..Default::default()
+        })
         .unwrap();
-    assert_eq!(page.evaluate("fail().catch(e => [e.name,e.message,e instanceof DOMException,String(e.stack).includes('/private/host')])").unwrap(), json!(["OperationError","The operation failed.",true,false]));
-    assert!(
-        errors
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|error| error.contains("secret /private/host/path.py:42"))
-    );
-    let plugin = Plugin::new("install", "async ({host}) => { await host.call('fail'); }")
+        let page = session.new_page().unwrap();
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let target = errors.clone();
+        let _subscription = page
+            .on(
+                "error",
+                Arc::new(move |event| {
+                    if let PageEvent::Error { message } = event {
+                        target.lock().unwrap().push(message);
+                    }
+                }),
+            )
+            .unwrap();
+        assert_eq!(page.evaluate("Promise.resolve().then(() => fail()).catch(e => [e.name,e.message,e instanceof DOMException,String(e.stack).includes('/private/host')])").unwrap(), json!(["OperationError","The operation failed.",true,false]));
+        assert!(
+            errors
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|error| error.contains("secret /private/host/path.py:42"))
+        );
+        let plugin = Plugin::new(
+            "install",
+            format!("async ({{host}}) => {{ await host.{method}('fail'); }}"),
+        )
         .with_handler(
             "fail",
             Arc::new(|call| call.completion.reject("host installation detail")),
-        );
-    let session = Session::new(SessionOptions {
-        plugins: vec![plugin],
-        ..Default::default()
-    })
-    .unwrap();
-    let error = session
-        .new_page()
-        .err()
-        .expect("installation fails")
-        .to_string();
-    assert!(error.contains("host installation detail"), "{error}");
+        )
+        .with_sync_handler("fail", Arc::new(|_| Err("host installation detail".into())));
+        let session = Session::new(SessionOptions {
+            plugins: vec![plugin],
+            ..Default::default()
+        })
+        .unwrap();
+        let error = session
+            .new_page()
+            .err()
+            .expect("installation fails")
+            .to_string();
+        assert!(error.contains("host installation detail"), "{error}");
+    }
 }

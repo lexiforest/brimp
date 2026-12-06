@@ -17,6 +17,7 @@ pub struct PluginDescriptor {
     pub name: String,
     pub source: String,
     pub handlers: Vec<String>,
+    pub canvas_backend: bool,
 }
 
 pub fn configure(
@@ -44,6 +45,10 @@ pub fn configure(
         .into_iter()
         .map(|descriptor| {
             let mut plugin = Plugin::new(descriptor.name, descriptor.source);
+            if descriptor.canvas_backend {
+                plugin.realm_setup =
+                    Some(brimp_runtime::runtime::plugins::bundled::canvas_backend());
+            }
             for name in descriptor.handlers {
                 let dispatcher = dispatcher.clone();
                 let handler_name = name.clone();

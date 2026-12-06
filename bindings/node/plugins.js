@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const callbackContext = new AsyncLocalStorage();
+const nativeCanvasPlugins = new WeakSet();
 
 import { encode, decode, HostFunction } from './values.js';
 import { JSHandle } from './index.js';
@@ -97,6 +98,7 @@ export async function configurePlugins(plugins, session) {
     descriptors: plugins.map((plugin) => ({
       name: plugin.name,
       source: plugin.source,
+      canvasBackend: nativeCanvasPlugins.has(plugin),
       handlers: [...handlers.get(plugin.name).keys()],
     })),
     dispatch(call) {
@@ -126,7 +128,9 @@ export async function configurePlugins(plugins, session) {
 function bundled(name, options) {
   let source = readFileSync(new URL(`./bundled/${name}.js`, import.meta.url), 'utf8');
   if (options !== undefined) source = `context => (${source})(context, ${JSON.stringify(options)})`;
-  return new Plugin(name === 'extraction' ? 'defuddle' : name, source);
+  const plugin = new Plugin(name === 'extraction' ? 'defuddle' : name, source);
+  if (name === 'canvas') nativeCanvasPlugins.add(plugin);
+  return plugin;
 }
 export const canvasPlugin = (options = {}) => bundled('canvas', options);
 export const environmentPlugin = (options = {}) => bundled('environment', options);

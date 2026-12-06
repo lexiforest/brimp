@@ -18,6 +18,7 @@ pub struct Session {
     pub(in crate::runtime) storage: Arc<crate::web_apis::storage::Storage>,
     pub(in crate::runtime) network_config: Option<CurlConfig>,
     pub(in crate::runtime) options: SessionOptions,
+    pub(in crate::runtime) plugins: std::sync::Mutex<Option<Vec<crate::runtime::plugins::Plugin>>>,
     pub(in crate::runtime) network_executor: crate::runtime::networking::NetworkExecutor,
 }
 
@@ -48,6 +49,13 @@ impl Session {
             self.websocket_connector(),
             self.routes.child(),
         ));
+        let plugins = self
+            .plugins
+            .lock()
+            .unwrap()
+            .as_ref()
+            .ok_or(AutomationError::Closed)?
+            .clone();
         let page = self.new_page_with_loader(
             PageOptions::builder()
                 .operation_control(self.options.deadline, self.options.cancellation.clone())
@@ -57,7 +65,7 @@ impl Session {
                 .events(events.clone())
                 .network(network.clone())
                 .request_headers(self.options.headers.clone())
-                .plugins(self.options.plugins.clone())
+                .plugins(plugins)
                 .plugin_timeout(self.options.timeout)
                 .build(),
             network.clone(),

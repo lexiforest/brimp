@@ -117,8 +117,12 @@ impl Session {
         };
         let network_config = network_config.map(|_| options.network.clone());
         static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
+        let plugins = super::plugins::prepare_session(&options.plugins, id)
+            .map_err(AutomationError::InvalidInput)?;
         Ok(Arc::new(Self {
-            id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+            id,
+            plugins: Mutex::new(Some(plugins)),
             routes: Default::default(),
             loader,
             profile,
@@ -268,6 +272,27 @@ impl Session {
             None => options,
         };
         let mut options = options;
+        for plugin in &mut options.plugins {
+            if plugin.session_setup.is_some() {
+                *plugin = self
+                    .plugins
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|plugins| {
+                        plugins
+                            .iter()
+                            .find(|configured| configured.name == plugin.name)
+                    })
+                    .cloned()
+                    .ok_or_else(|| {
+                        AutomationError::InvalidInput(format!(
+                            "Plugin {} session setup must be configured in SessionOptions",
+                            plugin.name
+                        ))
+                    })?;
+            }
+        }
         options.session_id = self.id;
         options.storage = self.storage.clone();
         let options_sockets: Arc<dyn crate::network::WebSocketConnector> = options
@@ -303,6 +328,8 @@ impl Session {
             page.close();
         }
         drop(native_pages);
+        let plugins = self.plugins.lock().unwrap().take();
+        drop(plugins);
         self.routes.close();
         self.storage.close();
     }

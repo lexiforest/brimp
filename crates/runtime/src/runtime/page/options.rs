@@ -16,7 +16,7 @@ pub struct PageOptions {
     pub(super) diagnostics: Option<crate::runtime::diagnostics::DiagnosticsOptions>,
     pub(super) events: crate::runtime::events::EventHub,
     pub(super) network: Option<Arc<crate::runtime::networking::NetworkRuntime>>,
-    pub(super) plugins: Vec<crate::runtime::plugins::Plugin>,
+    pub(in crate::runtime) plugins: Vec<crate::runtime::plugins::Plugin>,
     pub(super) plugin_timeout: Duration,
     pub(crate) shutdown: Arc<AtomicBool>,
     pub(super) profile: crate::profile::BrowserProfile,

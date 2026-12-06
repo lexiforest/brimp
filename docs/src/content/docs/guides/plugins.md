@@ -231,6 +231,155 @@ plugin's changes where property descriptors permit. Each new realm runs the
 installers again. Overrides share the page's realm and must preserve the browser
 semantics that their consumers depend on.
 
+## Implementing browser APIs from Rust
+
+The Rust engine exposes `runtime::plugins::{Plugin, HostHandler, HostInvocation,
+BridgeValue}`. Supply plugins through `runtime::native::SessionOptions.plugins`.
+Append custom plugins to `bundled::browser()` to retain the default placeholders
+and install your overrides last.
+
+An installer can implement constructors, getters, methods, Promises and events
+using ordinary JavaScript. Keep object identity and browser argument conversion
+in that installer; put native resources and application state in Rust handlers.
+For example, this installs a host-backed clipboard reader:
+
+```rust
+use brimp_runtime::runtime::{
+    native::{Session, SessionOptions},
+    plugins::{bundled, BridgeValue, Plugin},
+};
+use std::sync::Arc;
+
+let clipboard = Plugin::new("custom-clipboard", r#"({host}) => {
+    Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { readText() { return host.call('readText'); } }
+    });
+}"#).with_handler("readText", Arc::new(|call| {
+    // Replace this value with your application's clipboard backend.
+    call.completion.resolve(BridgeValue::String("example text".into()));
+}));
+let mut plugins = bundled::browser();
+plugins.push(clipboard);
+let session = Session::new(SessionOptions { plugins, ..Default::default() })?;
+let page = session.new_page()?;
+assert_eq!(page.evaluate("navigator.clipboard.readText()")?, "example text");
+page.close()?;
+```
+
+`HostHandler` receives an owned invocation and must return promptly. Move slow
+work and its completion to your executor or worker thread. Resolve or reject the
+completion exactly once; dropping it rejects the call. Capture an `Arc` in the
+handler for shared state, with synchronization where needed. On a callback
+worker, hold `call.context.enter_callback()` while interacting with Brimp so
+unsupported page reentry is rejected. Check `call.context.is_cancelled()` before
+continuing work for a realm that may have navigated or closed.
+
+For synchronous browser methods and getters, register a separate handler with
+`Plugin::with_sync_handler`. Its `SyncInvocation` contains `context` and
+`arguments`; the handler directly returns `Result<BridgeValue, String>` on the
+page owner thread. JavaScript calls it through `host.callSync(name, ...args)`.
+There is no completion channel or timeout wait, and `callSync` never dispatches
+an asynchronous handler. `host.call` and `host.function` use only asynchronous
+handlers registered through `with_handler`.
+
+```rust
+let plugin = Plugin::new("device", r#"({host}) => {
+    Object.defineProperty(navigator, 'customReading', {
+        configurable: true, get() { return host.callSync('read'); }
+    });
+}"#).with_sync_handler("read", Arc::new(|call| {
+    assert!(!call.context.is_cancelled());
+    Ok(BridgeValue::Number(42.0))
+}));
+```
+
+Synchronous handlers must finish promptly: arbitrary blocking Rust code cannot
+be interrupted by the JavaScript execution deadline. They must not wait for page
+evaluation, JSHandle operations, timers or another host call in that page.
+The runtime installs the page reentry guard automatically. Use copied values for
+these calls. A failure, panic or invalid result throws a sanitized `OperationError`;
+original error details remain in host diagnostics. Notifications use the bounded
+realm queue and are delivered when execution yields.
+
+Prefer `host.call` whenever the browser API permits a Promise or callback. Do not
+turn a synchronous browser method into a Promise just to cross the host boundary.
+Python and Node application handlers remain asynchronous from page JavaScript's
+perspective; they are not registered as synchronous Rust handlers.
+
+For event-based APIs, use `host.subscribe` inside the installer and translate
+notifications into browser events or callbacks. Return a disposer to unsubscribe
+and release native resources. Installers and disposers run for each page realm,
+including replacement on navigation. The host bridge provides plumbing, not the
+browser subsystem: a rendering, GPU or worker implementation still needs an
+appropriate backend. These hooks do not bypass the property, captured-reference
+and native-ownership limits above.
+
+## Rust resource setup and cleanup
+
+`Plugin::with_session_setup` accepts a `SessionSetup` factory. It runs once per
+native Session, before pages can be created, with a `SessionContext` containing
+the session ID and plugin name. Return a `SessionScope` with:
+
+- `handlers` and `sync_handlers` to extend or replace the descriptor's handlers;
+- an optional `realm_setup` factory to replace the descriptor's realm factory
+  with one capturing this session's resources;
+- an optional `dispose` closure for session cleanup.
+
+Reusing the same Plugin descriptor in another Session runs setup again. Session
+state shared by page threads must be thread-safe. Configure session factories in
+`SessionOptions.plugins`; low-level PageOptions referring to a session factory
+resolve the prepared plugin by name from that session.
+
+`Plugin::with_realm_setup` accepts a `RealmSetup` factory. Native realm setup runs
+in descriptor order on the page owner thread before the JavaScript installers.
+It receives a `HostContext` with the current trusted URL/origin and realm IDs.
+Return a `RealmScope` with handlers and an optional `dispose` closure. Realm
+handlers override descriptor/session handlers of the same kind and name.
+Realm synchronous handlers use `Rc` and may capture non-`Send` resources:
+
+```rust
+use brimp_runtime::runtime::plugins::RealmScope;
+use std::{cell::Cell, rc::Rc};
+
+let plugin = Plugin::new("counter", r#"({global,host}) => {
+    global.nextReading = () => host.callSync('next');
+}"#).with_realm_setup(Arc::new(|_context| {
+    let count = Cell::new(0u32);
+    let mut scope = RealmScope::default();
+    scope.sync_handlers.insert("next".into(), Rc::new(move |_call| {
+        count.set(count.get() + 1);
+        Ok(BridgeValue::Number(count.get() as f64))
+    }));
+    Ok(scope)
+}));
+```
+
+Each page and each navigation gets independent state. JavaScript disposers run
+first, while their native handlers remain usable. Native realm cleanup then runs
+in reverse plugin order, followed by release of the handler captures. Session
+cleanup also runs in reverse plugin order after its realms and outstanding host
+invocations release their leases. Managed pages close with the Session;
+caller-owned local pages and retained host contexts/completions can postpone
+session cleanup until they are dropped. Closing a Session does not forcibly stop
+application work already running in another thread.
+
+Failed setup rolls back previously completed scopes. A factory that fails before
+returning its scope must release its own partial resources using normal Rust
+ownership. Cleanup closures run once; a cleanup panic is contained so other
+scopes can still be released. Setup and cleanup must not block or reenter the
+page. Native realm cleanup still runs if a JavaScript disposer fails or exceeds
+the configured cleanup deadline.
+
+The bundled Skia canvas backend follows this interface: `bundled::canvas_backend()`
+returns a public realm factory registering the synchronous `canvas2d` handler.
+`bundled::canvas(options)` pairs that factory with its JavaScript installer.
+Changing the plugin's name does not affect native capabilities. Each realm owns
+its surfaces, and navigation releases them. A custom backend can register its
+own handler under that name or use `canvas.register` below to supply a different
+context implementation. Python and Node bundled canvas descriptors explicitly
+select this Rust factory; a custom plugin named `canvas` receives no special access.
+
 ## Registering a canvas backend
 
 The installer context includes `canvas.register(type, factory)`. The factory runs

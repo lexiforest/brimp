@@ -38,14 +38,12 @@ function installCanvas({ global, canvas, host, profile: settings }, options = {}
   const nativeIds = new WeakMap();
   const nativeReady = new WeakMap();
   let nextNative = 1;
-  const nativeCanvas = globalThis.__brimpCanvas2D;
-  delete globalThis.__brimpCanvas2D;
-  const canNative = typeof nativeCanvas === 'function';
+  const nativeCanvas = (...args) => host.callSync('canvas2d', ...args);
   const releaseRegistry =
-    canNative && typeof FinalizationRegistry === 'function'
+    typeof FinalizationRegistry === 'function'
       ? new FinalizationRegistry((id) => {
           try {
-            nativeCanvas('canvas2dRelease', id, '[]');
+            nativeCanvas('canvas2dRelease', id);
           } catch {}
         })
       : null;
@@ -59,11 +57,7 @@ function installCanvas({ global, canvas, host, profile: settings }, options = {}
     return id;
   }
   function nativeCall(operation, receiver, ...args) {
-    return nativeCanvas(
-      operation,
-      nativeId(receiver),
-      JSON.stringify(args.map((value) => (ArrayBuffer.isView(value) ? Array.from(value) : value))),
-    );
+    return nativeCanvas(operation, nativeId(receiver), ...args);
   }
   const nativeOperations = new Set([
     'canvas2dFillRect',
@@ -382,7 +376,6 @@ function installCanvas({ global, canvas, host, profile: settings }, options = {}
 
   function call(operation, receiver, ...args) {
     if (
-      canNative &&
       (nativeReady.get(receiver) ||
         operation === 'canvas2dAcquire' ||
         operation === 'canvas2dMeasureText') &&
@@ -407,7 +400,7 @@ function installCanvas({ global, canvas, host, profile: settings }, options = {}
         alpha.set(receiver, args[2]);
         surface(receiver, args[0], args[1]);
         let ready = false;
-        if (canNative) {
+        {
           try {
             ready = nativeCall('canvas2dAcquire', receiver, args[0], args[1], args[2]) === true;
           } catch (error) {
@@ -419,7 +412,7 @@ function installCanvas({ global, canvas, host, profile: settings }, options = {}
       }
       case 'canvasReset':
         resetSurface(receiver, args[0], args[1]);
-        if (canNative && nativeReady.get(receiver))
+        if (nativeReady.get(receiver))
           nativeCall('canvas2dReset', receiver, args[0], args[1], alpha.get(receiver) !== false);
         return undefined;
       case 'canvas2dCreateGradient':

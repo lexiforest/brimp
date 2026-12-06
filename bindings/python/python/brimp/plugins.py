@@ -1,16 +1,18 @@
 """Explicit JavaScript plugins. Handlers run on a session's managed dispatcher."""
 
-from dataclasses import dataclass, field, replace
 import inspect
 import json
 import threading
+from dataclasses import dataclass, field, replace
 
 from .exceptions import Reentry
 
 _active = threading.local()
 
 
-from .values import encode as _encode, decode as _decode, HostFunction
+from .values import HostFunction
+from .values import decode as _decode
+from .values import encode as _encode
 
 
 class HostContext:
@@ -68,6 +70,7 @@ class Plugin:
     handlers: dict = field(default_factory=dict)
     options: dict = field(default_factory=dict)
     setup: object = None
+    _canvas_backend: bool = False
 
     @classmethod
     def from_file(cls, path, *, name, handlers=None, options=None, setup=None):
@@ -120,6 +123,7 @@ class Plugin:
             self.name,
             source,
             [(name, adapt(handler)) for name, handler in self.handlers.items()],
+            self._canvas_backend,
         )
 
 
@@ -134,7 +138,9 @@ def _bundled(name, options=None):
     source = (Path(__file__).parent / "bundled" / f"{name}.js").read_text()
     if options is not None:
         source = f"context => ({source})(context, {json.dumps(options, allow_nan=False)})"
-    return Plugin("defuddle" if name == "extraction" else name, source)
+    return Plugin(
+        "defuddle" if name == "extraction" else name, source, _canvas_backend=name == "canvas"
+    )
 
 
 def canvas(*, rgba=None, character_width=None):
