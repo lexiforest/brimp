@@ -13,6 +13,32 @@ return Promises. Request timeouts use seconds (including fractions) in Python an
 Python accepts `None`/`0` to disable the deadline. Timeout tuples are unsupported. Omitting the argument inherits the session
 setting. See [Python timeouts](/api/python/#timeouts).
 
+## Choose an engine
+
+Choose once when you create a session. All its pages use that engine.
+Omit `engine` to use `rust`. The CLI always uses the Rust engine.
+
+| Engine | When to use it | How it runs |
+| --- | --- | --- |
+| `rust` | Extract articles, intercept requests, use plugins or configure a browser profile | In process, with basic box layout and no window |
+| `webkit` | Use browser layout, native input or a visible window | A separate WebKit process on macOS or Linux GTK |
+| `webkit-wpe` | Run WebKit on a Linux server without a display | Headless WPE WebKit, without Xvfb or Wayland |
+
+In Brimp 0.1.5, replace `engine="runtime"` with `engine="rust"` in Python
+and `engine: 'runtime'` with `engine: 'rust'` in Node.js. The old name raises
+an error. If you already omit the option, your code needs no changes.
+
+To watch a session, use `brimp.Session(engine="webkit", headless=False)`
+or `await createSession({ engine: 'webkit', headless: false })`.
+`brimp.AsyncSession` accepts the same options. On Linux a visible window
+requires a desktop display. Only `webkit` accepts headed mode.
+
+Both WebKit engines find the [installed companion](/install/) automatically.
+They support navigation, evaluation, locators, cookies and input. Use `rust`
+for routes, streaming, extraction and plugins. See the
+[WebKit limitations](/development/webkit/#webkit-behavior-and-limitations)
+before switching an existing session configuration.
+
 ## Fetch a page and read the result
 
 ```python
@@ -248,16 +274,40 @@ quiet interval with no active requests. Prefer an application condition when a
 page polls continuously. Draining currently due tasks is a separate operation.
 
 Locators support `click`, `hover`, `fill`, `type_text` / `typeText`, `press`,
-`text_content` / `textContent`, `get_attribute` / `getAttribute`, `count`, nested
-`locator` queries, and `nth`. Input actions wait for a connected, visible,
-enabled target with a stable box; text entry also checks editability, and pointer
-actions check that the target receives the center-point hit. Resolution, checks,
+`text_content` / `textContent`, `get_attribute` / `getAttribute`, `count`,
+`bounding_box` / `boundingBox`, nested `locator` queries, and `nth`. Input
+actions wait for a connected, visible, enabled target with a stable box; text
+entry also checks editability, and pointer actions check that the target
+receives the center-point hit. Resolution, checks,
 and input dispatch occur on the page owner thread. Existing `page.click` and
 handle actions remain immediate operations.
 
-These checks use Brimp's layout engine. Unsupported layout, scrolling and paint
-behavior still limit actionability; locators do not add a full browser renderer.
-Hidden or covered targets time out instead of receiving a forced click.
+`bounding_box()` / `boundingBox()` returns `x`, `y`, `width` and `height` in
+main frame viewport coordinates, the same space as `page.mouse`, so a box
+inside a frame is usable for a pointer click without adding frame offsets
+again. It returns `None` / `null` when the element has no box, such as a
+`display: none` target, and waits for the element to exist like the other
+locators. Element handles expose the same method for the node they hold.
+
+Hidden or covered targets time out. The Rust engine uses its
+[box layout](/web-platform/dom/#element-geometry) for these checks. Choose
+WebKit when the target position depends on flexbox, grid, or browser scrolling.
+
+## Elements inside shadow roots
+
+`page.query_selector(...)` and `page.query_selector_all(...)` also match elements
+inside shadow roots, including closed ones, which page JavaScript cannot reach:
+`document.querySelectorAll` stops at the boundary, `element.shadowRoot` is `null`
+for a closed root, and serializing the document skips shadow content. Results
+from the light tree come first, then shadow matches, and the returned handles
+work with `bounding_box`, `get_attribute`, `html`, `text_content` and `click`.
+
+Both WebKit engines measure elements inside shadow trees. The Rust engine can
+find those elements but skips shadow trees during layout, so their
+`bounding_box()` / `boundingBox()` returns `None` / `null`.
+
+Locators and element-scoped queries still search the light tree only; use the
+page-level query for shadow content.
 
 ## Subscribe before an action
 
@@ -422,6 +472,39 @@ synchronously; Node.js route and plugin callbacks may return Promises.
 For complete examples, see [interception](/examples/fetch/#2-supply-an-api-response-with-a-route)
 and [debugging](/examples/debugging/).
 
+## Click a point in the viewport
+
+For most buttons, use `page.locator("button").click()` so Brimp waits for the
+target to receive a click. Use `page.mouse` when you need to control the
+pointer path or press duration. This example measures a button, moves to its
+center in eight steps and holds the mouse down for 150 milliseconds.
+
+```python
+import brimp
+
+with brimp.Session(engine="rust") as session:
+    page = session.new_page()
+    page.load_html('<button style="width:120px;height:40px">Save</button>')
+    page.evaluate("""
+        document.querySelector('button').onclick = e => e.target.textContent = 'Saved';
+        void 0
+    """)
+    button = page.locator("button")
+    box = button.bounding_box()
+    if box is None:
+        raise RuntimeError("The button has no layout box")
+    x = box["x"] + box["width"] / 2
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(x, y, steps=8)
+    page.mouse.click(x, y, delay=0.15)
+    print(button.text_content())
+```
+
+The program prints `Saved`. In Node.js, use `await page.mouse.move(x, y, { steps: 8 })`
+and `await page.mouse.click(x, y, { delay: 150 })`. Both bindings use viewport
+pixels. To check which element occupies a point, evaluate
+`document.elementFromPoint(x, y)` in the page.
+
 ## Choose input, network controls, or streaming
 
 - Use `fill`, `click`, `press`, and related methods to interact with DOM elements.
@@ -429,23 +512,10 @@ and [debugging](/examples/debugging/).
   those coordinates, so the events carry a position like a real pointer. See the
   [Python](/examples/python/#5-fill-the-form-and-save-the-edited-html) and
   [Node.js](/examples/node/#2-work-with-dom-handles) tutorials.
-- Use `page.mouse` when a page reads the pointer itself: `move(x, y, steps=…)`,
-  `down()`, `up()`, `click(x, y, delay=…)` and `wheel(delta_x, delta_y)`. The point
-  is hit-tested against the layout, so events target the element that is there,
-  with `clientX`/`clientY`/`screenX`/`screenY`, `buttons` and `isTrusted: true`.
-  `steps` interpolates the travel, and `delay` holds the button down between press
-  and release. Coordinates are viewport pixels.
-
-  ```python
-  box = page.evaluate("(() => { const r = document.querySelector('#go').getBoundingClientRect();"
-                      " return [r.x + r.width / 2, r.y + r.height / 2]; })()")
-  page.mouse.move(box[0] - 120, box[1] - 40, steps=8)
-  page.mouse.click(box[0], box[1], delay=0.15)
-  ```
-
-  `document.elementFromPoint` and `document.elementsFromPoint` use the same hit
-  test, so a script can look up the element at a point before acting on it.
-- Use `configure_network()` / `configureNetwork()` for offline mode, latency,
+- Use `page.mouse` for [coordinate input](#click-a-point-in-the-viewport).
+  Both Rust and WebKit support `steps` for movement and `delay` for clicks.
+  Use `down()` and `up()` to control the button separately.
+- On the Rust engine, use `configure_network()` / `configureNetwork()` for offline mode, latency,
   cache bypass, and response retention. `set_extra_headers()` / `setExtraHeaders()`
   changes subsequent request headers. `clear_cache()` / `clearCache()` clears
   cached responses; `response_body()` / `responseBody()` reads a retained body.

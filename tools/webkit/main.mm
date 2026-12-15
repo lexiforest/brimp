@@ -2,6 +2,8 @@
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
 #import <WebKit/WKProcessPoolPrivate.h>
+#import <WebKit/WKWebsiteDataStorePrivate.h>
+#import <WebKit/_WKWebsiteDataStoreConfiguration.h>
 #import <WebKit/WKWebViewConfigurationPrivate.h>
 #import <WebKit/WKPreferencesPrivate.h>
 #import <WebKit/WKWebViewPrivate.h>
@@ -15,6 +17,53 @@
 
 static const uint32_t maxMessageSize = 64 * 1024 * 1024;
 static dispatch_queue_t outputQueue;
+
+// WebKit's macOS event path only delivers hover moves to active windows.
+@interface HeadlessWindow : NSWindow
+@property(nonatomic, weak) _WKAutomationSession *automation;
+@end
+
+@implementation HeadlessWindow
+- (BOOL)isKeyWindow
+{
+    return self.isVisible;
+}
+- (void)sendEvent:(NSEvent *)event
+{
+    // Tracking-area updates can deliver the desktop pointer to hidden windows.
+    NSEventMask mouseEvents = NSEventMaskMouseMoved | NSEventMaskMouseEntered | NSEventMaskMouseExited
+        | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged
+        | NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged
+        | NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged;
+    if ((NSEventMaskFromType(event.type) & mouseEvents) && ![_automation wasEventSynthesizedForAutomation:event])
+        return;
+    [super sendEvent:event];
+}
+@end
+
+// macOS may refuse to activate a host launched from a terminal or another app, and
+// an inactive window drops automated hover moves just as a hidden one does.
+@interface HeadedWindow : NSWindow
+@end
+
+@implementation HeadedWindow
+- (BOOL)isKeyWindow
+{
+    return self.isVisible || super.isKeyWindow;
+}
+@end
+
+// Let automated clicks reach a headed page even while AppKit is activating it.
+@interface BrowserView : WKWebView
+@property(nonatomic, weak) _WKAutomationSession *automation;
+@end
+
+@implementation BrowserView
+- (BOOL)acceptsFirstMouse:(NSEvent *)event
+{
+    return [_automation wasEventSynthesizedForAutomation:event] || [super acceptsFirstMouse:event];
+}
+@end
 
 static bool transfer(int fd, void *buffer, size_t size, bool writing)
 {
@@ -54,9 +103,11 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     sendMessage(@{ @"id": identifier, @"error": @{ @"code": code, @"message": message } });
 }
 
-@interface BrowserHost : NSObject <_WKAutomationSessionDelegate, WKNavigationDelegate, WKUIDelegate>
+@interface BrowserHost : NSObject <_WKAutomationSessionDelegate, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate>
+@property(nonatomic) BOOL headed;
 @property(nonatomic, strong) WKProcessPool *pool;
 @property(nonatomic, strong) WKWebsiteDataStore *store;
+@property(nonatomic, strong) NSUUID *dataStoreIdentifier;
 @property(nonatomic, strong) _WKAutomationSession *automation;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, WKWebView *> *pages;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSWindow *> *windows;
@@ -70,6 +121,8 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
 @property(nonatomic, strong) NSMutableSet<NSNumber *> *intermediateRequests;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *requestPages;
 @property(nonatomic, strong) NSMutableSet<NSString *> *pendingPopups;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSMutableArray<NSDictionary *> *> *mouseQueues;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *mouseRequests;
 @property(nonatomic) long long internalId;
 @end
 
@@ -79,7 +132,15 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     if (!(self = [super init]))
         return nil;
     _pool = [WKProcessPool new];
-    _store = [WKWebsiteDataStore nonPersistentDataStore];
+    // A persistent store removes the ephemeral 1 GB storage quota. Use the
+    // quota ratios a full browser uses, so navigator.storage.estimate matches
+    // a browser instead of the 0.15 app default. The identifier is unique per
+    // host, so sessions stay isolated; the store is deleted on close.
+    _dataStoreIdentifier = [NSUUID UUID];
+    _WKWebsiteDataStoreConfiguration *storeConfiguration = [[_WKWebsiteDataStoreConfiguration alloc] initWithIdentifier:_dataStoreIdentifier];
+    storeConfiguration.originQuotaRatio = @0.6;
+    storeConfiguration.totalQuotaRatio = @0.8;
+    _store = [[WKWebsiteDataStore alloc] _initWithConfiguration:storeConfiguration];
     _pages = [NSMutableDictionary new];
     _windows = [NSMutableDictionary new];
     _navigations = [NSMapTable strongToStrongObjectsMapTable];
@@ -92,6 +153,8 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     _intermediateRequests = [NSMutableSet new];
     _requestPages = [NSMutableDictionary new];
     _pendingPopups = [NSMutableSet new];
+    _mouseQueues = [NSMutableDictionary new];
+    _mouseRequests = [NSMutableDictionary new];
     _internalId = -1;
     auto *configuration = [_WKAutomationSessionConfiguration new];
     _automation = [[_WKAutomationSession alloc] initWithConfiguration:configuration];
@@ -109,6 +172,16 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
 
 - (void)receive:(NSDictionary *)message
 {
+    NSString *mousePage = message[@"id"] ? _mouseRequests[message[@"id"]] : nil;
+    if (mousePage) {
+        [_mouseRequests removeObjectForKey:message[@"id"]];
+        NSMutableArray *queue = _mouseQueues[mousePage];
+        [queue removeObjectAtIndex:0];
+        if (queue.count)
+            [self sendAutomation:queue[0]];
+        else
+            [_mouseQueues removeObjectForKey:mousePage];
+    }
     if (![message[@"method"] isEqual:@"Automation.receiveInspectorMessage"]) {
         if ([message[@"id"] longLongValue] < 0)
             [self receiveInspectorReply:message];
@@ -184,7 +257,10 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     // Present the Safari application token and hide the automation flag from
     // page script; WebKit otherwise reports navigator.webdriver for every
     // automation-controlled view.
-    configuration.applicationNameForUserAgent = @"Version/27.2 Safari/605.1.15";
+    // Match the installed Safari's version token. A version that the running
+    // system does not ship is a fingerprint mismatch and easy to detect.
+    NSString *safariVersion = [[NSBundle bundleWithPath:@"/Applications/Safari.app"] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    configuration.applicationNameForUserAgent = [NSString stringWithFormat:@"Version/%@ Safari/605.1.15", safariVersion.length ? safariVersion : @"26.0"];
     configuration.preferences._navigatorWebDriverActivePolicy = _WKNavigatorWebDriverActivePolicyDisabled;
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = YES;
     // Size the page like a normal browser window on this display instead of
@@ -192,25 +268,37 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     NSRect visible = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame : NSMakeRect(0, 0, 1280, 720);
     CGFloat width = MIN(1440.0, MAX(1024.0, NSWidth(visible) - 120.0));
     CGFloat height = MIN(900.0, MAX(640.0, NSHeight(visible) - 100.0));
-    WKWebView *page = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, width, height) configuration:configuration];
+    BrowserView *page = [[BrowserView alloc] initWithFrame:NSMakeRect(0, 0, width, height) configuration:configuration];
+    page.automation = _automation;
     page.navigationDelegate = self;
     page.UIDelegate = self;
     page.inspectable = YES;
     page._windowOcclusionDetectionEnabled = NO;
-    // A visible window with a small empty chrome band keeps outerHeight above
-    // innerHeight without a title bar shifting automation input coordinates.
-    CGFloat chrome = 32.0;
-    NSRect content = NSMakeRect(0, 0, width, height + chrome);
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:content styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    NSWindowStyleMask style = _headed
+        ? NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+        : NSWindowStyleMaskBorderless;
+    // Leave space above a headless view without shifting automation coordinates.
+    NSRect content = NSMakeRect(0, 0, width, height + (_headed ? 0 : 32.0));
+    NSWindow *window = [[(_headed ? HeadedWindow.class : HeadlessWindow.class) alloc] initWithContentRect:content styleMask:style backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
-    window.alphaValue = 0;
-    window.ignoresMouseEvents = YES;
-    NSView *container = [[NSView alloc] initWithFrame:content];
-    page.frame = NSMakeRect(0, 0, width, height);
-    [container addSubview:page];
-    window.contentView = container;
-    [window setFrameOrigin:NSMakePoint(NSMidX(visible) - width / 2, NSMidY(visible) - content.size.height / 2)];
-    [window orderFrontRegardless];
+    if (_headed) {
+        window.title = @"Brimp WebKit";
+        window.contentView = page;
+        window.delegate = self;
+        [window center];
+        [NSApp activate];
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:page];
+    } else {
+        ((HeadlessWindow *)window).automation = _automation;
+        window.alphaValue = 0;
+        window.ignoresMouseEvents = YES;
+        NSView *container = [[NSView alloc] initWithFrame:content];
+        [container addSubview:page];
+        window.contentView = container;
+        [window setFrameOrigin:NSMakePoint(NSMidX(visible) - width / 2, NSMidY(visible) - content.size.height / 2)];
+        [window orderFrontRegardless];
+    }
     NSString *handle = [_automation _registerWebView:page];
     _pages[handle] = page;
     _windows[handle] = window;
@@ -228,6 +316,8 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
 
 - (void)_automationSession:(_WKAutomationSession *)session requestSwitchToWebView:(WKWebView *)webView completionHandler:(void (^)(void))completionHandler
 {
+    if (_headed)
+        [webView.window makeKeyAndOrderFront:nil];
     completionHandler();
 }
 
@@ -253,6 +343,19 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     }
 }
 
+- (void)windowWillClose:(NSNotification *)notification
+{
+    // A user closed a titled window. The window is already closing.
+    NSWindow *window = notification.object;
+    NSString *handle = [_windows allKeysForObject:window].firstObject;
+    if (!handle)
+        return;
+    WKWebView *page = _pages[handle];
+    [_windows removeObjectForKey:handle];
+    [self webViewDidClose:page];
+    [page _close];
+}
+
 - (void)webViewDidClose:(WKWebView *)page
 {
     NSString *handle = [_pages allKeysForObject:page].firstObject;
@@ -264,7 +367,9 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     [_navigations removeObjectForKey:page];
     [_activeNavigations removeObjectForKey:page];
     [_scriptsAllowed removeObjectForKey:page];
-    [_windows[handle] close];
+    NSWindow *window = _windows[handle];
+    window.delegate = nil;
+    [window close];
     [_windows removeObjectForKey:handle];
     [_pages removeObjectForKey:handle];
     [_targets removeObjectForKey:handle];
@@ -338,6 +443,12 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     [self webView:page didFailNavigation:navigation withError:error];
 }
 
+- (void)sendAutomation:(NSDictionary *)message
+{
+    NSData *data = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
+    [_automation _dispatchMessageFromRemote:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]];
+}
+
 - (void)dispatch:(NSDictionary *)message
 {
     NSNumber *identifier = message[@"id"];
@@ -346,12 +457,23 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
     if (![identifier isKindOfClass:NSNumber.class] || ![method isKindOfClass:NSString.class])
         _exit(65);
     if ([method hasPrefix:@"Automation."]) {
-        NSData *data = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
-        [_automation _dispatchMessageFromRemote:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]];
+        // Client cancellation can precede the native acknowledgement. Keep the
+        // next input behind that acknowledgement to avoid replacing its callback.
+        if ([method isEqual:@"Automation.performMouseInteraction"] || [method isEqual:@"Automation.performInteractionSequence"]) {
+            NSString *handle = params[@"handle"] ?: @"";
+            NSMutableArray *queue = _mouseQueues[handle];
+            if (!queue)
+                _mouseQueues[handle] = queue = [NSMutableArray new];
+            _mouseRequests[identifier] = handle;
+            [queue addObject:message];
+            if (queue.count > 1)
+                return;
+        }
+        [self sendAutomation:message];
         return;
     }
     if ([method isEqualToString:@"Brimp.hello"]) {
-        reply(identifier, @{ @"protocol": @1, @"engine": @"webkit", @"pid": @(getpid()), @"framework": [NSBundle bundleForClass:WKWebView.class].bundlePath });
+        reply(identifier, @{ @"protocol": @1, @"engine": @"webkit", @"headed": @(_headed), @"pid": @(getpid()), @"framework": [NSBundle bundleForClass:WKWebView.class].bundlePath });
         return;
     }
     if ([method isEqualToString:@"Brimp.cookies"]) {
@@ -398,8 +520,42 @@ static void fail(NSNumber *identifier, NSString *code, NSString *message)
         }
         [_automation _setMessageToFrontendHandler:nil];
         [_automation terminate];
-        reply(identifier, @{});
-        dispatch_async(outputQueue, ^{ exit(0); });
+        NSUUID *storeIdentifier = _dataStoreIdentifier;
+        // Release the automation session and pages so the network process can
+        // let go of the data store directory.
+        _automation = nil;
+        _pool = nil;
+        _pages = nil;
+        _windows = nil;
+        _store = nil;
+        __block BOOL finished = NO;
+        __block int attempts = 6;
+        __block void (^finish)(void) = nil;
+        __block void (^removeStore)(void) = nil;
+        finish = ^{
+            if (finished)
+                return;
+            finished = YES;
+            reply(identifier, @{});
+            dispatch_async(outputQueue, ^{ exit(0); });
+        };
+        removeStore = ^{
+            [WKWebsiteDataStore removeDataStoreForIdentifier:storeIdentifier completionHandler:^(NSError *error) {
+                if (finished)
+                    return;
+                if (error && --attempts > 0) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        if (!finished)
+                            removeStore();
+                    });
+                    return;
+                }
+                finish();
+            }];
+        };
+        // Stay inside the caller's close deadline even if deletion keeps failing.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), finish);
+        removeStore();
         return;
     }
     WKWebView *page = _pages[params[@"handle"]];
@@ -489,9 +645,11 @@ int main()
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        BOOL headed = [NSProcessInfo.processInfo.arguments containsObject:@"--headed"];
+        [NSApp setActivationPolicy:headed ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyProhibited];
         outputQueue = dispatch_queue_create("brimp.webkit.output", DISPATCH_QUEUE_SERIAL);
         BrowserHost *host = [BrowserHost new];
+        host.headed = headed;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             while (true) {
                 @autoreleasepool {

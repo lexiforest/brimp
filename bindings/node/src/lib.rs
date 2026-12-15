@@ -77,6 +77,7 @@ pub fn create_native_session(
     engine: String,
     executable_path: Option<String>,
     impersonation: Option<String>,
+    headless: Option<bool>,
 ) -> Result<AsyncTask<plugins::CreateSession>> {
     let mut options = SessionOptions {
         storage_path: storage_path.map(Into::into),
@@ -108,6 +109,7 @@ pub fn create_native_session(
         options,
         engine,
         executable_path.map(Into::into),
+        headless,
     )))
 }
 #[napi]

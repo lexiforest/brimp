@@ -122,6 +122,8 @@ class Host {
     std::map<Id, Id> inspectorRequests;
     std::set<Id> intermediateRequests;
     std::map<Id, std::string> requestPages;
+    std::map<std::string, std::deque<Json>> mouseQueues;
+    std::map<Id, std::string> mouseRequests;
     Id internalId = -1;
     bool closing = false;
     std::string libraryPath;
@@ -176,6 +178,21 @@ class Host {
     }
     void receive(Json message)
     {
+        if (auto found = mouseRequests.find(message.value("id", Id(0))); found != mouseRequests.end()) {
+            auto handle = found->second;
+            mouseRequests.erase(found);
+            auto& queue = mouseQueues.at(handle);
+            queue.pop_front();
+            if (queue.empty())
+                mouseQueues.erase(handle);
+            else {
+                // Copy before dispatch: a synchronous response can remove the queue.
+                auto next = queue.front();
+                if (auto page = pages.find(handle); page != pages.end())
+                    focus(*page->second);
+                sendAutomation(next);
+            }
+        }
         if (message.value("method", "") != "Automation.receiveInspectorMessage") {
             if (message.value("id", Id(0)) < 0)
                 inspectorReply(std::move(message));
@@ -413,6 +430,16 @@ public:
         auto method = message.at("method").get<std::string>();
         Json params = message.value("params", Json::object());
         if (method.starts_with("Automation.")) {
+            // A cancelled client call may still have a native acknowledgement
+            // pending. Do not let the next input replace its flush callback.
+            if (method == "Automation.performMouseInteraction" || method == "Automation.performInteractionSequence") {
+                auto handle = params.value("handle", "");
+                auto& queue = mouseQueues[handle];
+                mouseRequests[id] = handle;
+                queue.push_back(message);
+                if (queue.size() > 1)
+                    return;
+            }
             if (auto found = pages.find(params.value("handle", "")); found != pages.end()) {
                 focus(*found->second);
             }

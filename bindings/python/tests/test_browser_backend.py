@@ -15,10 +15,56 @@ import brimp
 import pytest
 
 
-@pytest.fixture(params=["runtime", "webkit", "webkit-wpe"])
+def test_runtime_engine_name_is_rejected():
+    with pytest.raises(brimp.InvalidInput, match="engine must be 'rust', 'webkit' or 'webkit-wpe'"):
+        brimp.Session(engine="runtime")
+
+
+def test_headed_requires_platform_webkit():
+    with pytest.raises(brimp.InvalidInput, match="headless=false"):
+        brimp.Session(headless=False)
+    with pytest.raises(brimp.InvalidInput, match="headless=false"):
+        brimp.Session(engine="webkit-wpe", executable_path="unused", headless=False)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS WebKit windows")
+def test_webkit_headed_input_and_close(tmp_path):
+    executable = os.environ.get("BRIMP_WEBKIT_EXECUTABLE")
+    if not executable:
+        pytest.skip("BRIMP_WEBKIT_EXECUTABLE is not configured")
+    # Hidden pages also report visible to JavaScript. Check the launch mode
+    # as well as the first click, before the app necessarily has focus.
+    wrapper = tmp_path / "webkit"
+    wrapper.write_text(
+        f'#!/bin/sh\n[ "$1" = "--headed" ] || exit 1\nexec {shlex.quote(executable)} "$@"\n'
+    )
+    wrapper.chmod(0o755)
+    with brimp.Session(engine="webkit", executable_path=wrapper, headless=False) as session:
+        page = session.new_page()
+        page.evaluate(
+            """document.body.innerHTML = '<button>Go</button><input>';
+            document.querySelector('button').onclick = e => window.clicked = e.isTrusted;
+            void 0"""
+        )
+        # Hover moves must arrive even if macOS never made the window key.
+        page.evaluate(
+            "window.moves = 0; addEventListener('mousemove', () => window.moves++); void 0"
+        )
+        page.mouse.move(40, 40, steps=3)
+        assert page.evaluate("window.moves") == 3
+        page.locator("button").click()
+        assert page.evaluate("window.clicked") is True
+        page.locator("input").fill("hello")
+        assert page.evaluate("document.querySelector('input').value") == "hello"
+        page.close()
+        assert not session.pages
+        assert session.new_page().evaluate("6 * 7") == 42
+
+
+@pytest.fixture(params=["rust", "webkit", "webkit-wpe"])
 def engine_options(request):
     options = {"engine": request.param, "plugins": [], "timeout": 15}
-    if request.param != "runtime":
+    if request.param != "rust":
         executable = os.environ.get(
             "BRIMP_WEBKIT_WPE_EXECUTABLE"
             if request.param == "webkit-wpe"
@@ -219,6 +265,42 @@ def test_html_loading_skips_scripts_and_handles_remain_private(engine_options):
         }
 
 
+def test_closed_shadow_roots_are_queryable(engine_options):
+    """Page queries reach into shadow roots, including closed ones."""
+    with brimp.Session(**engine_options) as session:
+        page = session.new_page()
+        page.load_html(
+            '<body style="margin:0"><div id="host"></div><div class="light">l</div></body>'
+        )
+        page.evaluate(
+            """(() => {
+              const root = document.getElementById('host').attachShadow({mode: 'closed'});
+              root.innerHTML =
+                "<iframe id='frame' data-kind='widget' style='width:300px;height:65px'></iframe>";
+              window.__closed = root.querySelector('iframe');
+            })()"""
+        )
+        # Untouched page semantics: light queries only see the light tree.
+        assert page.evaluate("document.querySelectorAll('iframe').length") == 0
+        assert page.evaluate("document.getElementById('host').shadowRoot") is None
+        handles = page.query_selector_all("iframe")
+        assert len(handles) == 1
+        assert handles[0].get_attribute("id") == "frame"
+        assert handles[0].get_attribute("data-kind") == "widget"
+        assert "data-kind=" in handles[0].html()
+        assert page.query_selector("iframe").get_attribute("id") == "frame"
+        assert page.query_selector_all("iframe[data-kind='widget']")
+        assert page.query_selector_all("iframe[data-kind='other']") == []
+        if engine_options["engine"] != "rust":
+            # The Rust engine does not lay out shadow trees yet, so geometry
+            # is only meaningful where the browser owns layout.
+            box = handles[0].bounding_box()
+            assert (box["width"], box["height"]) == (304, 69)
+        # Light DOM results still come first and stay strict for single queries.
+        assert page.query_selector("div").get_attribute("id") == "host"
+        assert len(page.query_selector_all("div")) == 2
+
+
 def test_webkit_stops_synchronous_infinite_script(webkit_options, backend_server):
     with brimp.Session(**webkit_options) as session:
         page = session.new_page()
@@ -270,3 +352,130 @@ def test_webkit_process_exit_rejects_pending_calls(webkit_options, backend_serve
         os.kill(int(pid_file.read_text()), signal.SIGKILL)
         with pytest.raises(brimp.Closed):
             pending.result(timeout=5)
+
+
+def mouse_page(session):
+    page = session.new_page()
+    page.load_html(
+        '<div id="target" style="position:absolute;left:80px;top:80px;'
+        'width:40px;height:40px"></div>',
+        url="https://fixture.test/mouse",
+    )
+    page.evaluate("""
+        globalThis.moves = [];
+        addEventListener('mousemove', e => {
+            const sample = [e.clientX, e.clientY, e.buttons, e.isTrusted,
+                e.altKey, e.ctrlKey, e.metaKey, e.shiftKey];
+            // WebKit may refresh hover at the same position during rendering.
+            if (JSON.stringify(moves.at(-1)) !== JSON.stringify(sample))
+                moves.push(sample);
+        });
+    """)
+    return page
+
+
+def test_webkit_mouse_interpolation_and_dragging(webkit_options):
+    with brimp.Session(**webkit_options) as session:
+        page = mouse_page(session)
+        page.mouse.move(40, 40)
+        page.evaluate("moves = []")
+        page.mouse.move(100, 100, steps=3)
+        assert page.evaluate("moves") == [
+            [x, x, 0, True, False, False, False, False] for x in (60, 80, 100)
+        ]
+        page.mouse.down(modifiers=1 | 8)
+        page.evaluate("moves = []")
+        page.mouse.move(160, 100, steps=3)
+        assert page.evaluate("moves") == [
+            [x, 100, 1, True, True, False, False, True] for x in (120, 140, 160)
+        ]
+        page.mouse.up()
+        page.evaluate("moves = []")
+        page.mouse.move(180, 100)
+        assert page.evaluate("moves") == [[180, 100, 0, True, False, False, False, False]]
+        page.evaluate("""
+            document.body.style.height = '2000px';
+            globalThis.wheels = [];
+            addEventListener('wheel', e => wheels.push([e.deltaX, e.deltaY, e.isTrusted]),
+                {passive: false});
+        """)
+        # Flush the updated wheel-event region through native rendering.
+        page.evaluate(
+            "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+        )
+        page.mouse.wheel(0, 120)
+        page.wait_for_function("wheels.length > 0", timeout=2)
+        assert page.evaluate("wheels") == [[0, 120, True]]
+
+
+def test_webkit_mouse_starts_at_selector_position_and_is_per_page(webkit_options):
+    with brimp.Session(**webkit_options) as session:
+        page = mouse_page(session)
+        other = mouse_page(session)
+        other.mouse.move(200, 200)
+        for action in (page.hover, page.click):
+            action("#target")
+            page.evaluate("moves = []")
+            page.mouse.move(160, 100, steps=3)
+            assert page.evaluate("moves.map(e => e.slice(0, 2))") == [
+                [120, 100],
+                [140, 100],
+                [160, 100],
+            ]
+        other.evaluate("moves = []")
+        other.mouse.move(240, 200, steps=2)
+        assert other.evaluate("moves.map(e => e.slice(0, 2))") == [[220, 200], [240, 200]]
+
+
+def test_webkit_concurrent_mouse_moves_do_not_interleave(webkit_options):
+    with brimp.Session(**webkit_options) as session, ThreadPoolExecutor(2) as executor:
+        page = mouse_page(session)
+        page.mouse.move(40, 40)
+        page.evaluate("moves = []")
+        barrier = threading.Barrier(2)
+
+        def move(x):
+            barrier.wait(timeout=5)
+            page.mouse.move(x, 40, steps=4)
+
+        pending = [executor.submit(move, x) for x in (120, 200)]
+        for future in pending:
+            future.result(timeout=10)
+        xs = page.evaluate("moves.map(e => e[0])")
+        assert xs in (
+            [60, 80, 100, 120, 140, 160, 180, 200],
+            [80, 120, 160, 200, 180, 160, 140, 120],
+        )
+
+
+def test_webkit_mouse_cancellation_stops_samples_and_releases_lock(webkit_options):
+    from brimp._brimp import _Cancellation
+
+    with brimp.Session(**webkit_options) as session, ThreadPoolExecutor(2) as executor:
+        page = mouse_page(session)
+        page.mouse.move(40, 40)
+        page.evaluate("moves = []")
+        token = _Cancellation()
+        pending = executor.submit(token.run, lambda: page.mouse.move(400, 400, steps=10000))
+        time.sleep(0.1)
+        token.cancel()
+        with pytest.raises(brimp.RuntimeError, match="cancelled"):
+            pending.result(timeout=5)
+        # A command already dispatched can finish after cancellation. A subsequent
+        # move must acquire the released lock and restore a known position.
+        page.mouse.move(100, 100)
+        page.evaluate("moves = []")
+        page.mouse.move(140, 100, steps=2)
+        assert page.evaluate("moves.map(e => e.slice(0, 2))") == [[120, 100], [140, 100]]
+
+
+def test_webkit_mouse_samples_share_one_deadline(webkit_options):
+    with brimp.Session(**{**webkit_options, "timeout": 2}) as session:
+        page = mouse_page(session)
+        page.mouse.move(40, 40)
+        started = time.monotonic()
+        with pytest.raises(brimp.Timeout):
+            page.mouse.move(400, 400, steps=10000)
+        assert time.monotonic() - started < 5
+        page.mouse.move(100, 100)
+        assert page.evaluate("moves.at(-1).slice(0, 2)") == [100, 100]

@@ -18,6 +18,7 @@ For a complete program and its expected output, start with the [tutorials](/exam
 
 | You want to work with | Use |
 | --- | --- |
+| Session engine and window settings | [Choose an engine](/guides/automation/#choose-an-engine) |
 | Cookies and request defaults | Session |
 | Navigation, evaluation, input and routes | Page |
 | Original HTTP bytes and metadata | Page's response snapshot |

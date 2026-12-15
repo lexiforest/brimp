@@ -496,6 +496,9 @@ class AsyncElementHandle(AsyncJSHandle):
     async def text_content(self):
         return await self._page._call(self._handle.text_content)
 
+    async def bounding_box(self):
+        return await self._page._call(self._handle.bounding_box)
+
     async def html(self):
         return await self._page._call(self._handle.html)
 

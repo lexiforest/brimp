@@ -1,24 +1,25 @@
 ---
 title: CSS, SVG and geometry
-description: Edit styles and SVG DOM without a cascade, layout or rendering engine.
+description: Inspect computed styles, measure element boxes and edit SVG in the Rust engine.
 ---
 
-Brimp can parse and edit styles, but it does not apply a CSS cascade or render
-HTML/SVG. Use styles as document data; do not rely on them for element dimensions,
-hit testing, visibility or computed values.
+The Rust engine applies a CSS cascade and measures block and inline boxes.
+Use `getComputedStyle(element)` to inspect styles and
+`element.getBoundingClientRect()` to read the border box. For layouts that
+depend on flexbox or grid, [select WebKit](/guides/automation/#choose-an-engine).
 
 | Surface | Behavior |
 | --- | --- |
 | Inline declarations and stylesheets | Parsed values, rule editing, serialization and DOM ownership |
 | Additional CSS property names | Some are local placeholders and do not serialize into CSS |
-| Computed style and layout | Unavailable; dimensions and UI methods expose documented placeholders |
+| Computed style and layout | Author rules, inline styles, media queries and basic box layout |
 | SVG | DOM nodes, attributes and selected interface shapes; no SVG renderer |
 | Core Typed OM and geometry | Value arithmetic and inline edits, not document measurements |
 
 ## Stylesheets and declarations
 
 Inline styles and stylesheet declarations share the Lexbor parser. Unsupported
-rules may be discarded. Stylesheets never participate in a cascade.
+rules may be discarded.
 
 <details>
 <summary>Detailed behavior and edge cases</summary>
@@ -34,12 +35,11 @@ constructed-sheet and owner-document checks.
 
 This is not complete CSS grammar coverage: @import loading, namespace rule editing,
 keyframes, layers, full font-face descriptors and media-condition normalization are
-not implemented. Unsupported rules/declarations can be discarded by the parser;
-stylesheets do not participate in a cascade. Core Typed OM provides
+not implemented. Core Typed OM provides
 inline value objects and attributeStyleMap operations.
 
-Cascade, computed style, style-dependent geometry, animation timelines and rendering
-are unsupported. SVG elements participate in the DOM with the limited interfaces described below.
+Animation timelines and painting are unsupported. SVG elements participate
+in the DOM with the limited interfaces described below.
 The full SVG interface hierarchy, XML parsing and XMLSerializer remain unsupported.
 
 CSS style properties use one shared surface generated from the saved Safari
@@ -66,26 +66,29 @@ core Typed OM and geometry APIs, without document measurement or rendering.
 
 ## Geometry and UI methods
 
-Geometry supports points, rectangles, quads and affine 2D matrices without layout.
-Typed OM supports unit values and inline attributeStyleMap edits, without cascade
-or general compound-unit algebra.
+`document.elementFromPoint(x, y)` and `document.elementsFromPoint(x, y)`
+use the same [element boxes](/web-platform/dom/#element-geometry) as
+[pointer input](/guides/automation/#click-a-point-in-the-viewport).
+Coordinates are relative to the viewport. The Rust engine skips shadow trees
+during layout and does not simulate scrolling.
 
-Dimensions are zero placeholders; scroll offsets can store local values without
-scrolling. Animation, fullscreen, hit-testing and editing calls do not create UI
-effects, promises or geometry results.
+Geometry objects support points, rectangles, quads and affine 2D matrices.
+Typed OM supports unit values and inline `attributeStyleMap` edits, with
+no general compound-unit algebra.
 
 <details>
 <summary>Detailed behavior and edge cases</summary>
 
 Core Element and Document expose legacy callable placeholders for scrolling,
-animation, hit testing, fullscreen, picture-in-picture exit, pointer capture/lock,
+animation, fullscreen, picture-in-picture exit, pointer capture/lock,
 and document editing commands. They return undefined without changing DOM or UI
 state, dispatching events, or providing promises, animations or geometry results.
 The deprecated document captureEvents, releaseEvents and clear methods are also
 no-ops. These contracts support scripts that discard the results; they do not
 provide browser rendering or interactive editing. 
 
-Element client/scroll dimensions and border offsets are zero placeholders.
+Element client and scroll dimensions use measured boxes when available.
+`clientTop` and `clientLeft` return zero.
 scrollTop/scrollLeft retain assigned finite numbers locally, without scrolling,
 clamping to layout bounds or emitting events. computedStyleMap returns undefined;
 the core attributeStyleMap still edits real inline declarations.

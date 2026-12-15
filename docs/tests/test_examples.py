@@ -48,6 +48,7 @@ EXPECTED = {
         "/article",
         "/article",
         "route",
+        "Saved",
     ],
     "guides/plugins.md": ["Hello from JavaScript", "Hello from JavaScript", "A", "dark", "42"],
     "architecture/javascript-runtime.md": [

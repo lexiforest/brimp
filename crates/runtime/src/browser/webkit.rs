@@ -12,7 +12,7 @@ use crate::runtime::{
 use base64::Engine;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::Path,
     sync::{
         Arc, Mutex, Weak,
@@ -20,6 +20,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+mod mouse;
+
+/// Protocol group for nodes resolved during a query; released once wrapped.
+const NODE_OBJECT_GROUP: &str = "brimp-nodes";
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1 << 48);
 fn next_id() -> u64 {
@@ -57,7 +62,12 @@ pub struct Session {
     pages: Mutex<HashMap<String, Page>>,
 }
 impl Session {
-    pub fn new(options: SessionOptions, executable: &Path, engine: &str) -> Result<Arc<Self>> {
+    pub fn new(
+        options: SessionOptions,
+        executable: &Path,
+        engine: &str,
+        headless: Option<bool>,
+    ) -> Result<Arc<Self>> {
         if engine == "webkit-wpe" && !cfg!(target_os = "linux") {
             return Err(AutomationError::InvalidInput(
                 "webkit-wpe requires Linux".into(),
@@ -100,7 +110,7 @@ impl Session {
             .map_err(|error| AutomationError::InvalidInput(error.to_string()))?;
         }
         let session = Arc::new(Self {
-            transport: Transport::launch(executable, impersonation.as_deref(), engine)?,
+            transport: Transport::launch(executable, impersonation.as_deref(), engine, headless)?,
             options,
             pages: Mutex::new(HashMap::new()),
         });
@@ -128,8 +138,10 @@ impl Session {
                     epoch: AtomicU64::new(next_id()),
                     controller: Mutex::new(None),
                     operation: Mutex::new(()),
+                    mouse: Mutex::new(mouse::MouseState::default()),
                     headers: Mutex::new(self.options.headers.clone()),
                     network: Mutex::new(NetworkState::default()),
+                    dom: Mutex::new(DomState::default()),
                     initialized: AtomicBool::new(false),
                     popup_ready: AtomicBool::new(false),
                     popup_opener: Mutex::new(None),
@@ -253,6 +265,11 @@ struct NetworkState {
     url: String,
     main_frame: String,
 }
+/// Protocol DOM state: the child lists requested from the browser's DOM.
+#[derive(Default)]
+struct DomState {
+    children: HashMap<u64, Vec<Value>>,
+}
 struct RequestState {
     id: u64,
     request: Value,
@@ -274,8 +291,10 @@ struct PageState {
     epoch: AtomicU64,
     controller: Mutex<Option<(u64, String)>>,
     operation: Mutex<()>,
+    mouse: Mutex<mouse::MouseState>,
     headers: Mutex<Vec<(String, String)>>,
     network: Mutex<NetworkState>,
+    dom: Mutex<DomState>,
     initialized: AtomicBool,
     popup_ready: AtomicBool,
     popup_opener: Mutex<Option<Page>>,
@@ -336,8 +355,10 @@ impl Page {
         started: Instant,
         timeout: Duration,
     ) -> Result<std::sync::MutexGuard<'_, ()>> {
+        self.check_callback()?;
         loop {
             check_deadline(started, timeout)?;
+            self.session()?;
             match self.0.operation.try_lock() {
                 Ok(guard) => return Ok(guard),
                 Err(std::sync::TryLockError::Poisoned(_)) => {
@@ -445,6 +466,13 @@ impl Page {
                     });
                 }
             });
+            return;
+        }
+        if method == "DOM.setChildNodes" {
+            if let Some(parent) = p["parentId"].as_u64() {
+                let nodes = p["nodes"].as_array().cloned().unwrap_or_default();
+                self.0.dom.lock().unwrap().children.insert(parent, nodes);
+            }
             return;
         }
         let mut network = self.0.network.lock().unwrap();
@@ -952,10 +980,125 @@ impl Page {
             json!({"op":"query","selector":selector,"token":token,"all":all}),
             self.0.timeout,
         )?;
-        match wire {
-            BridgeValue::Array(values) => values.into_iter().map(|v| self.handle(v)).collect(),
-            _ => Err(AutomationError::Internal("expected handles".into())),
+        let mut handles = match wire {
+            BridgeValue::Array(values) => values
+                .into_iter()
+                .map(|v| self.handle(v))
+                .collect::<Result<Vec<_>>>()?,
+            _ => return Err(AutomationError::Internal("expected handles".into())),
+        };
+        // Page queries stop at shadow boundaries. Closed roots are absent from
+        // `element.shadowRoot` too, so only the browser's own DOM can name their
+        // contents; append those matches after the page's own, in that order.
+        if token.is_none() && (all || handles.is_empty()) {
+            handles.extend(self.shadow_query(selector)?);
         }
+        if !all {
+            handles.truncate(1);
+        }
+        Ok(handles)
+    }
+
+    /// Elements matching `selector` inside every shadow root, closed ones included.
+    fn shadow_query(&self, selector: &str) -> Result<Vec<Handle>> {
+        let mut handles = Vec::new();
+        for root in self.shadow_roots()? {
+            let result = self.inspector(
+                "DOM.querySelectorAll",
+                json!({"nodeId":root,"selector":selector}),
+                self.0.timeout,
+            )?;
+            for id in result["nodeIds"].as_array().cloned().unwrap_or_default() {
+                if let Some(id) = id.as_u64() {
+                    handles.push(self.node_handle(id)?);
+                }
+            }
+        }
+        // The handles hold their own references; the protocol objects are done.
+        let _ = self.inspector(
+            "Runtime.releaseObjectGroup",
+            json!({"objectGroup":NODE_OBJECT_GROUP}),
+            self.0.timeout,
+        );
+        Ok(handles)
+    }
+
+    /// Node ids of every shadow root, closed ones included. The document payload
+    /// only reaches a few levels down, so nodes without children are expanded.
+    fn shadow_roots(&self) -> Result<Vec<u64>> {
+        let document = self.inspector("DOM.getDocument", json!({}), self.0.timeout)?;
+        let mut roots = Vec::new();
+        let mut queue = VecDeque::from([document["root"].clone()]);
+        let mut visited = 0;
+        while let Some(node) = queue.pop_front() {
+            visited += 1;
+            if visited > 4096 {
+                break;
+            }
+            for root in node["shadowRoots"].as_array().into_iter().flatten() {
+                if let Some(id) = root["nodeId"].as_u64() {
+                    roots.push(id);
+                    queue.push_back(root.clone());
+                }
+            }
+            let children = match node["children"].as_array() {
+                Some(children) => children.clone(),
+                None if node["childNodeCount"].as_u64().unwrap_or(0) > 0 => {
+                    self.dom_children(node["nodeId"].as_u64().unwrap_or(0))?
+                }
+                None => continue,
+            };
+            queue.extend(children);
+        }
+        Ok(roots)
+    }
+
+    /// Children of `node`, pushed by the browser as a `setChildNodes` event.
+    fn dom_children(&self, node: u64) -> Result<Vec<Value>> {
+        let started = Instant::now();
+        // The browser treats children it already pushed as requested and stays
+        // silent; cap the wait so one such node cannot stall the whole query.
+        let budget = Duration::from_secs(2).min(self.0.timeout);
+        self.inspector(
+            "DOM.requestChildNodes",
+            json!({ "nodeId": node, "depth": -1 }),
+            check_deadline(started, budget)?,
+        )?;
+        loop {
+            if let Some(children) = self.0.dom.lock().unwrap().children.get(&node) {
+                return Ok(children.clone());
+            }
+            if check_deadline(started, budget).is_err() {
+                return Ok(Vec::new());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// A normal bridge handle for a node the browser resolved by protocol id.
+    fn node_handle(&self, node_id: u64) -> Result<Handle> {
+        let object = self.inspector(
+            "DOM.resolveNode",
+            json!({"nodeId":node_id,"objectGroup":NODE_OBJECT_GROUP}),
+            self.0.timeout,
+        )?;
+        let object_id = object["object"]["objectId"]
+            .as_str()
+            .ok_or_else(|| AutomationError::Internal("missing node object".into()))?;
+        let controller = self.controller(self.0.timeout)?;
+        let result = self.inspector(
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId":controller,
+                "functionDeclaration":"function(node) { return this.retain(node); }",
+                "arguments":[{"objectId":object_id}],
+                "returnByValue":true,
+            }),
+            self.0.timeout,
+        )?;
+        let token = serde_json::from_value(remote_result(result)?["value"].clone())
+            .map_err(|error| AutomationError::Internal(format!("invalid handle token: {error}")))?;
+        self.handle(BridgeValue::Reference(token))
     }
     pub fn query_selector(&self, selector: &str) -> Result<Option<Handle>> {
         Ok(self.query(selector, None, false)?.into_iter().next())
@@ -988,7 +1131,16 @@ impl Page {
         }
     }
     fn mouse(&self, interaction: &str, x: f64, y: f64, button: &str, modifiers: u8) -> Result<()> {
-        self.mouse_with_timeout(interaction, x, y, button, modifiers, self.0.timeout)
+        let started = Instant::now();
+        let _lock = self.lock_operation(started, self.0.timeout)?;
+        self.mouse_with_timeout(
+            interaction,
+            x,
+            y,
+            button,
+            modifiers,
+            check_deadline(started, self.0.timeout)?,
+        )
     }
     fn mouse_with_timeout(
         &self,
@@ -999,26 +1151,15 @@ impl Page {
         modifiers: u8,
         timeout: Duration,
     ) -> Result<()> {
-        if !x.is_finite() || !y.is_finite() {
-            return Err(AutomationError::InvalidInput(
-                "mouse coordinates must be finite".into(),
-            ));
-        }
-        let button = match button {
-            "left" => "Left",
-            "right" => "Right",
-            "middle" => "Middle",
-            "none" => "None",
-            _ => return Err(AutomationError::InvalidInput("invalid mouse button".into())),
-        };
-        let keys: Vec<_> = [(1, "Shift"), (2, "Control"), (4, "Alt"), (8, "Meta")]
-            .into_iter()
-            .filter(|(mask, _)| modifiers & mask != 0)
-            .map(|(_, name)| name)
-            .collect();
-        self.call("Automation.performMouseInteraction",json!({"position":{"x":x,"y":y},"button":button,"interaction":interaction,"modifiers":keys}),timeout)?;
-        Ok(())
+        self.0
+            .mouse
+            .lock()
+            .unwrap()
+            .perform(interaction, (x, y), button, modifiers, |params| {
+                self.call("Automation.performMouseInteraction", params, timeout)
+            })
     }
+
     fn keyboard(&self, key: &str, timeout: Duration) -> Result<()> {
         if key.chars().count() == 1 {
             self.call(
@@ -1087,10 +1228,19 @@ impl Page {
         self.selector_input(selector, json!({"action":"press","key":key}))
     }
     pub fn mouse_move(&self, x: f64, y: f64, steps: u32) -> Result<()> {
-        if steps != 1 {
-            return unsupported("interpolated mouse movement");
-        }
-        self.mouse("Move", x, y, "none", 0)
+        let started = Instant::now();
+        let _lock = self.lock_operation(started, self.0.timeout)?;
+        self.0
+            .mouse
+            .lock()
+            .unwrap()
+            .move_to((x, y), steps, |params| {
+                self.call(
+                    "Automation.performMouseInteraction",
+                    params,
+                    check_deadline(started, self.0.timeout)?,
+                )
+            })
     }
     pub fn mouse_down(
         &self,
@@ -1140,10 +1290,12 @@ impl Page {
                 "wheel coordinates and deltas must be finite".into(),
             ));
         }
+        let started = Instant::now();
+        let _lock = self.lock_operation(started, self.0.timeout)?;
         self.call("Automation.performInteractionSequence", json!({
             "inputSources":[{"sourceId":"wheel","sourceType":"Wheel"}],
             "steps":[{"states":[{"sourceId":"wheel","location":{"x":x,"y":y},"delta":{"width":dx.round() as i64,"height":dy.round() as i64}}]}]
-        }),self.0.timeout)?;
+        }),check_deadline(started, self.0.timeout)?)?;
         Ok(())
     }
 }

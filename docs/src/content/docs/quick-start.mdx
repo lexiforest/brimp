@@ -27,7 +27,7 @@ that you can reproduce the results without relying on a public website.
 
 ## 2. Read the live DOM
 
-Pick one interface. All three use the same runtime.
+These examples use the default Rust engine in all three interfaces.
 
 ### Python
 
@@ -96,8 +96,8 @@ from Python or Node.js, follow the [extraction tutorial](/examples/fetch/).
 | `page.html()` | Current serialized DOM; await it in Node |
 
 Closing a session closes its pages. Python timeouts use **seconds**; Node uses
-**milliseconds**. Brimp executes scripts and DOM operations without painting a
-screenshot or calculating layout.
+**milliseconds**. For browser layout or an interactive window, you can
+[select WebKit](/guides/automation/#choose-an-engine) in Python or Node.js.
 
 Continue with [Python](/examples/python/), [Node](/examples/node/), or
 [CLI](/examples/cli/) tutorials.

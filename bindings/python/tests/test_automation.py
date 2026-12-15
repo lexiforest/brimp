@@ -68,6 +68,31 @@ def test_waits_and_frame_input():
             page.wait_for_function("Promise.reject('')", timeout=1)
 
 
+def test_bounding_box_reports_main_frame_coordinates():
+    with brimp.Session(plugins=[]) as session:
+        page = session.new_page()
+        page.load_html(
+            '<iframe id="frame" style="border:0;width:200px;height:100px"'
+            ' srcdoc="&lt;input id=field style=width:40px;height:20px&gt;"></iframe>'
+            '<div id="hidden" style="display:none">hidden</div>'
+        )
+        frame_box = page.locator("#frame").bounding_box(timeout=2)
+        assert (frame_box["width"], frame_box["height"]) == (200, 100)
+        assert page.query_selector("#frame").bounding_box() == frame_box
+        frame = page.frame_locator("#frame")
+        local = frame.evaluate(
+            "(() => { const r = document.querySelector('#field').getBoundingClientRect();"
+            " return [r.x, r.y]; })()"
+        )
+        field = frame.locator("#field").bounding_box(timeout=2)
+        assert field["x"] == pytest.approx(frame_box["x"] + local[0])
+        assert field["y"] == pytest.approx(frame_box["y"] + local[1])
+        assert (field["width"], field["height"]) == (40, 20)
+        assert page.locator("#hidden").bounding_box(timeout=1) is None
+        with pytest.raises(brimp.Timeout):
+            page.locator("#missing").bounding_box(timeout=0.05)
+
+
 def test_navigation_response_and_popup(server):
     with brimp.Session(plugins=[]) as session:
         page = session.new_page()
@@ -132,6 +157,9 @@ def test_async_wait_cancellation_and_expectations(server):
                 await page.get(server + "/")
             assert (await response.value)["response"]["status"] == 200
             assert await page.locator("button").text_content() == "Go"
+            box = await page.locator("button").bounding_box()
+            assert (box["width"], box["height"]) == (100, 40)
+            assert await (await page.query_selector("button")).bounding_box() == box
             async with page.expect_popup(timeout=5) as event:
                 await page.evaluate("void window.open(" + repr(server + "/popup") + ")")
             popup = await event.value

@@ -3,7 +3,11 @@
 See the [Node.js tutorial](https://docs.brimp.ai/examples/node/)
 and [development setup](https://docs.brimp.ai/development/).
 
-Browser subsystem plugins are enabled by default. An explicit `plugins` list
+The default `createSession({ engine: 'rust' })` runs in process. For browser
+layout and native input, [select an engine](https://docs.brimp.ai/guides/automation/#choose-an-engine)
+with `engine: 'webkit'` or, on headless Linux, `engine: 'webkit-wpe'`.
+
+The Rust engine enables browser plugins by default. An explicit `plugins` list
 replaces them; `createSession({plugins: []})` selects core only. Use
 `browserPlugins()` to extend or customize the default set.
 

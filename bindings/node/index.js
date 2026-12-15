@@ -160,13 +160,14 @@ export async function createSession({
   clock = {},
   diagnostics = null,
   storagePath = null,
-  engine = 'runtime',
+  engine = 'rust',
   executablePath,
   impersonate,
+  headless,
 } = {}) {
   const token = {};
   const { descriptors, dispatch, dispose } = await configurePlugins(
-    plugins ?? (engine === 'runtime' ? browserPlugins() : []),
+    plugins ?? (engine === 'rust' ? browserPlugins() : []),
     token,
   );
   try {
@@ -199,6 +200,7 @@ export async function createSession({
           engine,
           executablePath,
           impersonate == null || impersonate === '' ? null : String(impersonate),
+          headless,
         ),
       ),
       token,
@@ -935,6 +937,11 @@ export class ElementHandle extends JSHandle {
   }
   textContent() {
     return this._value('node => node.textContent');
+  }
+  boundingBox() {
+    return this._value(
+      'node => { if (node.getClientRects().length === 0) return null; const box = node.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; }',
+    );
   }
   html() {
     return this._value('node => node.outerHTML');

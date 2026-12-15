@@ -40,6 +40,14 @@ def probe(scenario, engine):
     if engine == "webkit-wpe":
         # A WPE session must work even when no X server can be started.
         os.environ["BRIMP_WEBKIT_XVFB"] = "/brimp-test-missing/Xvfb"
+    elif scenario == "shared":
+        with pytest.raises(brimp.TransportError, match="DISPLAY"):
+            brimp.Session(**options, headless=False)
+        # Explicit headless mode must ignore an inherited desktop display.
+        os.environ["DISPLAY"] = ":9999"
+        with brimp.Session(**options, headless=True) as session:
+            assert session.new_page().evaluate("6 * 7") == 42
+        del os.environ["DISPLAY"]
     if scenario != "shared":
         if scenario == "missing-xvfb":
             os.environ["BRIMP_WEBKIT_XVFB"] = "/brimp-test-missing/Xvfb"

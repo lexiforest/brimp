@@ -157,12 +157,13 @@ pub struct CreateSession(
     pub SessionOptions,
     pub String,
     pub Option<std::path::PathBuf>,
+    pub Option<bool>,
 );
 impl Task for CreateSession {
     type Output = Arc<Session>;
     type JsValue = super::NativeSession;
     fn compute(&mut self) -> Result<Arc<Session>> {
-        Session::new(self.0.clone(), &self.1, self.2.as_deref()).map_err(super::error)
+        Session::new(self.0.clone(), &self.1, self.2.as_deref(), self.3).map_err(super::error)
     }
     fn resolve(&mut self, _env: Env, session: Arc<Session>) -> Result<Self::JsValue> {
         Ok(super::NativeSession { inner: session })

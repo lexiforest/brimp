@@ -70,16 +70,21 @@ impl Transport {
         executable: &Path,
         impersonation: Option<&str>,
         engine: &str,
+        headless: Option<bool>,
     ) -> Result<Self, AutomationError> {
         #[cfg(unix)]
-        let headless = super::headless::ensure(engine != "webkit-wpe")?;
+        let environment = super::headless::ensure(engine != "webkit-wpe", headless)?;
         let mut command = Command::new(executable);
+        let headed = cfg!(target_os = "macos") && headless == Some(false);
+        if headed {
+            command.arg("--headed");
+        }
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(std::io::stderr());
         #[cfg(unix)]
-        if let Some(environment) = &headless {
+        if let Some(environment) = &environment {
             environment.apply(&mut command);
         }
         if engine == "webkit-wpe" {
@@ -107,7 +112,7 @@ impl Transport {
             closed: AtomicBool::new(false),
             next: AtomicU64::new(1),
             #[cfg(unix)]
-            headless: Mutex::new(headless),
+            headless: Mutex::new(environment),
         });
         let weak = Arc::downgrade(&inner);
         std::thread::Builder::new()
@@ -177,6 +182,11 @@ impl Transport {
         if hello["protocol"] != 1 || hello["engine"] != engine {
             return Err(AutomationError::Unsupported(
                 "incompatible WebKit helper protocol".into(),
+            ));
+        }
+        if headed && hello["headed"] != true {
+            return Err(AutomationError::Unsupported(
+                "this macOS WebKit host does not support headed windows".into(),
             ));
         }
         Ok(transport)

@@ -4,7 +4,7 @@
 //! runtime directory. Desktop sessions normally provide all three. Headless
 //! machines often provide none, so start a private Xvfb and session bus on
 //! demand and remove them when the last WebKit session closes. WPE needs only
-//! the bus and runtime directory; its separate pool never starts Xvfb.
+//! the bus and runtime directory.
 
 use crate::runtime::AutomationError;
 use std::{
@@ -36,25 +36,39 @@ pub(super) struct Environment {
 ///
 /// `BRIMP_WEBKIT_HEADLESS=off` disables the bootstrap. `require` ignores an
 /// existing `DISPLAY`/`WAYLAND_DISPLAY` and session bus and starts private ones.
-pub(super) fn ensure(needs_display: bool) -> Result<Option<Arc<Environment>>, AutomationError> {
+pub(super) fn ensure(
+    gtk: bool,
+    headless: Option<bool>,
+) -> Result<Option<Arc<Environment>>, AutomationError> {
     if !cfg!(target_os = "linux") {
         return Ok(None);
     }
     let mode = env::var(MODE_ENV).unwrap_or_default();
-    if mode.eq_ignore_ascii_case("off") {
+    let has_display = nonempty("DISPLAY").is_some() || nonempty("WAYLAND_DISPLAY").is_some();
+    if headless == Some(false) && !has_display {
+        return Err(AutomationError::Transport(
+            "headed WebKit requires DISPLAY or WAYLAND_DISPLAY".into(),
+        ));
+    }
+    let private = if gtk {
+        headless.unwrap_or_else(|| mode.eq_ignore_ascii_case("require"))
+    } else {
+        mode.eq_ignore_ascii_case("require")
+    };
+    if !private && mode.eq_ignore_ascii_case("off") {
         return Ok(None);
     }
-    static SHARED: OnceLock<Mutex<Option<Weak<Environment>>>> = OnceLock::new();
-    static WPE_SHARED: OnceLock<Mutex<Option<Weak<Environment>>>> = OnceLock::new();
-    let shared = if needs_display { &SHARED } else { &WPE_SHARED };
+    // A desktop session must never inherit a concurrent session's Xvfb.
+    let needs_xvfb = gtk && (private || !has_display);
+    static XVFB: OnceLock<Mutex<Option<Weak<Environment>>>> = OnceLock::new();
+    static BUS_ONLY: OnceLock<Mutex<Option<Weak<Environment>>>> = OnceLock::new();
+    let shared = if needs_xvfb { &XVFB } else { &BUS_ONLY };
     let slot = shared.get_or_init(|| Mutex::new(None));
     let mut slot = slot.lock().expect("headless environment lock poisoned");
     if let Some(environment) = slot.as_ref().and_then(Weak::upgrade) {
         return Ok(Some(environment));
     }
-    let Some(environment) =
-        Environment::start(mode.eq_ignore_ascii_case("require"), needs_display)?
-    else {
+    let Some(environment) = Environment::start(private, needs_xvfb)? else {
         *slot = None;
         return Ok(None);
     };
@@ -65,13 +79,9 @@ pub(super) fn ensure(needs_display: bool) -> Result<Option<Arc<Environment>>, Au
 
 impl Environment {
     fn start(require_private: bool, needs_display: bool) -> Result<Option<Self>, AutomationError> {
-        let display = nonempty("DISPLAY");
-        let wayland = nonempty("WAYLAND_DISPLAY");
         let bus = nonempty("DBUS_SESSION_BUS_ADDRESS");
         let runtime_ok =
             env::var_os("XDG_RUNTIME_DIR").is_some_and(|path| Path::new(&path).is_dir());
-        let needs_display =
-            needs_display && (require_private || (display.is_none() && wayland.is_none()));
         let needs_bus = require_private || bus.is_none();
         if !needs_display && !needs_bus && runtime_ok {
             return Ok(None);

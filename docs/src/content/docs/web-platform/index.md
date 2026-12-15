@@ -3,11 +3,11 @@ title: Browser support
 description: Supported browser APIs, partial implementations, and known limits.
 ---
 
-Brimp runs browser JavaScript with a DOM and network stack. It can execute scripts,
-update a document, submit supported requests, and return the resulting content.
-It does not render the page: there is no paint engine, compositor or browser user
-interface. Box layout and computed style are provided so script-visible geometry
-is measured rather than defaulted.
+This reference covers the default `rust` engine. It runs browser JavaScript,
+updates the DOM and measures element boxes without painting the page.
+The [WebKit engines](/guides/automation/#choose-an-engine) use WebKit's own
+browser APIs and layout. See [WebKit limitations](/development/webkit/#webkit-behavior-and-limitations)
+for the host operations available with those engines.
 
 The core APIs below are available through Python, Node and the CLI. Browser subsystem
 [plugins](/guides/plugins/) are enabled by default; extraction and host storage
@@ -18,7 +18,7 @@ are selected explicitly. An explicit plugin list replaces the defaults.
 | Area | What works | Main limits |
 | --- | --- | --- |
 | [DOM and documents](/web-platform/dom/) | HTML parsing, selectors, mutation, live collections, ranges, XPath, Shadow DOM, autonomous custom elements and measured element geometry | No XML parser; partial Shadow DOM and custom-element behavior |
-| [Forms and input](/web-platform/forms/) | Values, checkedness, form association, validation, selection, numeric/date stepping and direct input | GET form submission; no pickers, validation UI or layout-based input |
+| [Forms and input](/web-platform/forms/) | Values, checkedness, form association, validation, selection, numeric/date stepping and direct input | GET form submission, no pickers or validation UI, hit testing limited to supported layout |
 | [Events](/web-platform/events/) | Dispatch, propagation, cancellation, handlers, observers and event payloads | Many device/UI events can only be dispatched manually |
 | [Window and environment](/web-platform/environment/) | Navigation, history state, timers, profile identity, media queries and font metadata | Profile values are configured; no browser UI, media playback or worker engine |
 | [CSS, SVG and geometry](/web-platform/css-svg/) | Inline declarations, editable stylesheets, a cascade with specificity and `@media`, block/inline box layout, computed style, SVG DOM and attribute reflection | No floats, flex/grid, SVG renderer or animation engine |

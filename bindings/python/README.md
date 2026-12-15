@@ -3,7 +3,12 @@
 See the [Python tutorial](https://docs.brimp.ai/examples/python/)
 and [development setup](https://docs.brimp.ai/development/).
 
-Browser subsystem plugins are enabled by default. An explicit `plugins` list
+The default `brimp.Session(engine="rust")` runs in process. For browser layout
+and native input, [select an engine](https://docs.brimp.ai/guides/automation/#choose-an-engine)
+with `engine="webkit"` or, on headless Linux, `engine="webkit-wpe"`.
+`brimp.AsyncSession` accepts the same options.
+
+The Rust engine enables browser plugins by default. An explicit `plugins` list
 replaces them; `brimp.Session(plugins=[])` selects core only. Use `brimp.plugins.browser()`
 to extend or customize the default set.
 

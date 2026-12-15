@@ -3,8 +3,10 @@ title: Follow a page through the runtime
 description: Observe script execution, handle identity and realm replacement.
 ---
 
-This walkthrough follows one page from navigation through DOM mutation and a
-second navigation. Start the [local tutorial server](/quick-start/#1-start-the-example-site).
+This walkthrough follows a page in the default Rust engine through navigation,
+DOM mutation and a second navigation. For the separate browser process used by
+WebKit, see [WebKit backend](/development/webkit/).
+Start the [local tutorial server](/quick-start/#1-start-the-example-site).
 
 ## 1. See where a command goes
 

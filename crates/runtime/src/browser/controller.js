@@ -2,7 +2,10 @@
 function createController(bridge, poll) {
   const pending = new Map();
   const pause = () => new Promise((resolve) => setTimeout(resolve, 10));
-  return async function (command) {
+  // Host-side node resolution (e.g. inside a closed shadow root) mints its
+  // handles here, so protocol-found nodes can use the ordinary bridge.
+  const retain = (value) => JSON.parse(bridge('{"op":"retain"}', { value }));
+  const controller = async function (command) {
     if (command.op === 'cancel') {
       pending.get(command.id)?.reject(new Error('cancelled: operation cancelled'));
       return null;
@@ -112,4 +115,6 @@ function createController(bridge, poll) {
       pending.delete(command.id);
     }
   };
+  controller.retain = retain;
+  return controller;
 }

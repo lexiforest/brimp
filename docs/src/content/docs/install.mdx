@@ -5,8 +5,8 @@ description: Install a Python or Node.js package, or the standalone CLI.
 
 Install a Python or Node.js package for your application, or the standalone CLI.
 All three include the native runtime; no Rust toolchain or separate SDK download
-is needed. Python and Node also install the independently versioned WebKit
-companion as a required dependency.
+is needed. The Python and Node.js bindings for Brimp 0.1.5 require the
+WebKit companion at version 0.1.3, even when you use the default Rust engine.
 
 Python and Node package installations currently require:
 
@@ -21,10 +21,10 @@ CLI supports macOS Apple silicon on macOS 26.0+, Linux x86_64/arm64 with glibc
 
 Linux also needs the system C++ runtime (`libstdc++6` on Debian/Ubuntu).
 The packages include `libatomic`; it does not require a separate installation.
-Running the WebKit engine on Linux also requires Xvfb and a D-Bus daemon,
-bubblewrap, xdg-dbus-proxy, fonts and graphics drivers. When no display or
-session bus is available, Brimp starts a private Xvfb and session bus
-automatically. See the
+Both Linux WebKit engines need D-Bus, bubblewrap, xdg-dbus-proxy, fonts and
+graphics drivers. With `engine="webkit"`, Brimp starts Xvfb if a display is
+unavailable. Use `engine="webkit-wpe"` for headless Linux without Xvfb.
+See the
 [Linux prerequisites](/development/packaging/#webkit-companion-packages).
 
 ## Python
@@ -42,17 +42,26 @@ This also installs the pinned `brimp-webkit` package; no extra is needed.
 
 ## Node.js
 
-Use Node.js 22.19 or newer. In your application's directory:
+Use Node.js 22.19 or newer. While npm publishing is paused, download the
+four `.tgz` files for your platform from
+[GitHub Releases](https://github.com/lexiforest/brimp/releases). Each release
+provides a wrapper and a native package.
+
+| Release tag | Wrapper | Native package |
+| --- | --- | --- |
+| `v0.1.5` | `brimp-npm-0.1.5.tgz` | `brimp-PLATFORM-0.1.5.tgz` |
+| `webkit-v0.1.3` | `brimp-webkit-0.1.3.tgz` | `brimp-webkit-PLATFORM-0.1.3.tgz` |
+
+Choose `darwin-arm64` or `linux-x64` for `PLATFORM`. Put just those four files
+in a `vendor` directory inside your project. For a new project, run
+`npm init -y` first. Install all four packages together from the project root.
 
 ```sh
-npm install @brimp/brimp
+npm install --omit=optional ./vendor/*.tgz
 ```
 
-This also installs `@brimp/webkit`. Keep npm optional dependencies enabled:
-the wrappers use them to select the native packages for your platform.
-
-If you are starting a new project, run `npm init -y` first. Save examples as
-`.mjs` files so Node.js treats them as ES modules.
+The two native packages are installed explicitly. Save examples as `.mjs`
+files so Node.js treats them as ES modules.
 
 ## CLI
 
@@ -69,7 +78,7 @@ to add to your shell profile. Check the installation with `brimp doctor`.
 To choose a version or install directory:
 
 ```sh
-curl -fsSL https://brimp.ai/install.sh | sh -s -- --version v0.1.3 --prefix "$HOME/.local"
+curl -fsSL https://brimp.ai/install.sh | sh -s -- --version v0.1.5 --prefix "$HOME/.local"
 ```
 
 On Windows x64, download the CLI ZIP from [GitHub Releases](https://github.com/lexiforest/brimp/releases/latest).
@@ -78,12 +87,16 @@ its DLLs together; add that directory to your `PATH` to use it from other folder
 
 ## Verify the runtime
 
+These checks explicitly select the default engine. Omit `engine` for the
+same behavior, or [choose WebKit](/guides/automation/#choose-an-engine)
+for browser layout and native input.
+
 Python:
 
 ```python
 import brimp
 
-with brimp.Session() as session:
+with brimp.Session(engine="rust") as session:
     page = session.new_page()
     print(page.evaluate("typeof document.querySelector"))
 ```
@@ -93,7 +106,7 @@ Node.js, saved as `verify.mjs` and run with `node verify.mjs`:
 ```js
 import { createSession } from '@brimp/brimp';
 
-const session = await createSession();
+const session = await createSession({ engine: 'rust' });
 try {
   const page = await session.newPage();
   console.log(await page.evaluate('typeof document.querySelector'));

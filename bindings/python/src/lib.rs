@@ -72,7 +72,7 @@ impl PySession {
     }
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (headers, timeout=30.0, plugins=Vec::new(), identity="{}", profile="null", clock="{}", diagnostics="null", storage_path=None, proxy_options="{}", engine="runtime", executable_path=None, impersonate=None))]
+    #[pyo3(signature = (headers, timeout=30.0, plugins=Vec::new(), identity="{}", profile="null", clock="{}", diagnostics="null", storage_path=None, proxy_options="{}", engine="rust", executable_path=None, impersonate=None, headless=None))]
     fn new(
         py: Python<'_>,
         headers: Vec<(String, String)>,
@@ -87,6 +87,7 @@ impl PySession {
         engine: &str,
         executable_path: Option<String>,
         impersonate: Option<String>,
+        headless: Option<bool>,
     ) -> PyResult<Self> {
         let dispatcher = plugins::Dispatcher::new()?;
         let parsed_profile: Option<brimp_runtime::profile::BrowserProfile> =
@@ -121,6 +122,7 @@ impl PySession {
                 options,
                 engine,
                 executable_path.as_deref().map(std::path::Path::new),
+                headless,
             )
         })
         .map(|inner| Self { inner, dispatcher })

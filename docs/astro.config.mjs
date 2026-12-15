@@ -81,6 +81,7 @@ export default defineConfig({
           items: [
             { label: 'Build from source', slug: 'development/build-from-source' },
             { label: 'Build and test', slug: 'development' },
+            { label: 'WebKit backend', slug: 'development/webkit' },
             { label: 'Package native bindings', slug: 'development/packaging' },
             { label: 'Network transport', slug: 'development/network' },
           ],

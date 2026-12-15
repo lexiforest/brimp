@@ -28,6 +28,9 @@ export class Locator {
   textContent(options) {
     return this._run('text', options);
   }
+  boundingBox(options) {
+    return this._run('box', options);
+  }
   getAttribute(name, options) {
     return this._run('attribute', options, { name });
   }

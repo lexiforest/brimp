@@ -62,6 +62,58 @@ test('frame input, function waits, timeouts and cancellation leave page usable',
   }
 });
 
+test('bounding boxes use main frame viewport coordinates', async () => {
+  const session = await createSession({ plugins: [] });
+  try {
+    const page = await session.newPage();
+    await page.loadHtml(
+      '<iframe id="frame" style="border:0;width:200px;height:100px" srcdoc="&lt;input id=field style=width:40px;height:20px&gt;"></iframe>' +
+        '<div id="hidden" style="display:none">hidden</div>',
+    );
+    const frameBox = await page.locator('#frame').boundingBox({ timeout: 2000 });
+    assert.equal(frameBox.width, 200);
+    assert.equal(frameBox.height, 100);
+    assert.deepEqual(await (await page.querySelector('#frame')).boundingBox(), frameBox);
+    const frame = page.frameLocator('#frame');
+    const [localX, localY] = await frame.evaluate(
+      "(() => { const r = document.querySelector('#field').getBoundingClientRect(); return [r.x, r.y]; })()",
+    );
+    const field = await frame.locator('#field').boundingBox({ timeout: 2000 });
+    assert.equal(field.x, frameBox.x + localX);
+    assert.equal(field.y, frameBox.y + localY);
+    assert.equal(field.width, 40);
+    assert.equal(field.height, 20);
+    assert.equal(await page.locator('#hidden').boundingBox({ timeout: 1000 }), null);
+    await assert.rejects(page.locator('#missing').boundingBox({ timeout: 50 }), Timeout);
+  } finally {
+    await session.close();
+  }
+});
+
+test('page queries reach closed shadow roots', async () => {
+  const session = await createSession({ plugins: [] });
+  try {
+    const page = await session.newPage();
+    await page.loadHtml('<body style="margin:0"><div id="host"></div></body>');
+    await page.evaluate(`(() => {
+      const root = document.getElementById('host').attachShadow({ mode: 'closed' });
+      root.innerHTML = "<iframe id='frame' data-kind='widget' style='width:300px;height:65px'></iframe>";
+    })()`);
+    assert.equal(await page.evaluate("document.querySelectorAll('iframe').length"), 0);
+    const handles = await page.querySelectorAll('iframe');
+    assert.equal(handles.length, 1);
+    assert.equal(await handles[0].getAttribute('id'), 'frame');
+    assert.equal(
+      await handles[0].html(),
+      '<iframe id="frame" data-kind="widget" style="width:300px;height:65px"></iframe>',
+    );
+    assert.equal(await page.querySelector("iframe[data-kind='other']"), null);
+    assert.equal((await page.querySelectorAll('div')).length, 1);
+  } finally {
+    await session.close();
+  }
+});
+
 test('navigation, response events, script navigation and independent popups', async () => {
   const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'text/html');

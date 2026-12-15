@@ -29,9 +29,15 @@ impl Session {
         options: SessionOptions,
         engine: &str,
         executable: Option<&Path>,
+        headless: Option<bool>,
     ) -> Result<Arc<Self>> {
+        if headless == Some(false) && matches!(engine, "rust" | "webkit-wpe") {
+            return Err(AutomationError::InvalidInput(
+                "headless=false requires engine='webkit'".into(),
+            ));
+        }
         let session = match engine {
-            "runtime" => {
+            "rust" => {
                 if executable.is_some() {
                     return Err(AutomationError::InvalidInput(
                         "executable_path requires a WebKit engine".into(),
@@ -47,10 +53,11 @@ impl Session {
                     "brimp-webkit"
                 })),
                 engine,
+                headless,
             )?),
             _ => {
                 return Err(AutomationError::InvalidInput(
-                    "engine must be 'runtime', 'webkit' or 'webkit-wpe'".into(),
+                    "engine must be 'rust', 'webkit' or 'webkit-wpe'".into(),
                 ));
             }
         };

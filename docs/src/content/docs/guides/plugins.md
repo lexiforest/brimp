@@ -13,8 +13,10 @@ API behavior is listed in the [browser plugin reference](/web-platform/plugins/)
 
 ## Choose the plugins for a session
 
-A normal session loads the default browser plugins. Supplying `plugins` replaces
-that whole set. To add an article extractor while retaining the defaults:
+The [Rust engine](/guides/automation/#choose-an-engine) loads the default browser
+plugins. Supplying `plugins` replaces that whole set. WebKit sessions start with
+an empty list and reject plugins. To add an article extractor while retaining
+the Rust defaults, use the following pattern.
 
 ```python
 import brimp

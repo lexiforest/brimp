@@ -40,6 +40,10 @@ class Locator:
     def text_content(self, *, timeout=UNSET):
         return self._run("text", timeout)
 
+    def bounding_box(self, *, timeout=UNSET):
+        """Border box in main frame viewport coordinates, or None without a box."""
+        return self._run("box", timeout)
+
     def get_attribute(self, name: str, *, timeout=UNSET):
         return self._run("attribute", timeout, name=name)
 

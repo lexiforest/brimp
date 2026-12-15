@@ -30,10 +30,10 @@ family, size, weight and slant, so line heights and wrapped widths follow the
 installed fonts rather than a fixed ratio. Percentages resolve against the
 containing block. Unrelated receivers raise `TypeError` like other DOM methods.
 
-Not implemented: floats, flex and grid containers, one rect per inline fragment
-within a single element, vertical writing modes, scroll positions, drawing
-(shadows, borders with radius, backgrounds) and hit testing beyond
-`elementFromPoint`.
+The Rust engine uses these boxes for `elementFromPoint` and `elementsFromPoint`.
+It lacks floats, flex and grid layout, vertical writing modes, scrolling and
+painting. For geometry inside shadow trees, see
+[elements inside shadow roots](/guides/automation/#elements-inside-shadow-roots).
 
 ## Parse and create documents
 

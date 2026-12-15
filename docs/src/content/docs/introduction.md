@@ -25,25 +25,25 @@ shows a heading changing from `Waiting for JavaScript` to `Hello from JavaScript
 - The **DOM** is the document tree you query and edit. `page.text` reads the
   original response; `page.html()` serializes the current DOM.
 
-Python operations are synchronous. Node.js operations return Promises. The CLI
-provides the same runtime for shell workflows. All three run Brimp in process;
-they do not launch Chromium or a CDP server.
+Python offers synchronous `brimp.Session` and asyncio `brimp.AsyncSession`.
+Node.js operations return Promises. The CLI supports shell workflows.
 
-## Choose Brimp or a full browser
+## Choose how to run the page
 
-Brimp suits JavaScript-updated HTML, article extraction, shared-cookie requests,
-and DOM interaction that does not depend on visual layout. It includes a
-JavaScript engine, HTML parser, and network stack: JavaScriptCore, Lexbor, and
-curl-impersonate. Browser profiles configure identity and other browser values.
+Start with the default Rust engine for fetching, DOM interaction, and article
+extraction. It runs JavaScriptCore, Lexbor, and curl-impersonate in your process.
+It measures basic element boxes and text without painting the page. Some browser
+APIs are placeholders so scripts can continue running. Check the
+[browser support reference](/web-platform/) before relying on their results.
 
-Use a full browser through Playwright when you need screenshots, layout-based
-interaction, media playback, browser workers, extensions, or CDP. Some browser
-APIs in Brimp are placeholders so scripts can call them without stopping; check
-the [browser support reference](/web-platform/) before relying on their results.
+If a click depends on browser layout or you want to watch the page in a window,
+[choose a WebKit engine](/guides/automation/#choose-an-engine) in Python or
+Node.js. WebKit runs in a separate process and handles layout and input.
+For screenshots or CDP access, use a tool such as Playwright.
 
 ## Start with one workflow
 
-1. [Install the Python or Node.js package](/install/), or build the CLI.
+1. [Install the Python package, Node.js package, or CLI](/install/).
 2. [Read your first live page](/quick-start/).
 3. Continue with the [Python](/examples/python/), [Node.js](/examples/node/), or
    [CLI](/examples/cli/) tutorial.

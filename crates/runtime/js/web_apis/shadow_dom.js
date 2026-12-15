@@ -207,3 +207,20 @@ function __visibleEventPath(event) {
   });
 }
 globalThis.ShadowRoot = ShadowRoot;
+// Every shadow root, closed ones included, is registered in this scope, which no
+// page script can read. The host retains this hook and removes it from the
+// global, so host-side queries can resolve elements page queries cannot reach.
+Object.defineProperty(globalThis, Symbol.for('brimp.shadowQuery'), {
+  value: (selector) => {
+    const found = [];
+    for (const registration of __shadowRegistrations) {
+      const root = registration.deref();
+      if (!root) continue;
+      for (const node of root.querySelectorAll(selector)) found.push(node);
+    }
+    return found;
+  },
+  writable: false,
+  enumerable: false,
+  configurable: true,
+});

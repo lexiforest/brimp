@@ -99,10 +99,12 @@ export interface DiagnosticSummary {
   shapeDifferences: ShapeDifference[];
 }
 export interface SessionOptions {
-  /** Select the JavaScript runtime, platform WebKit, or Linux headless WPE. */
-  engine?: 'runtime' | 'webkit' | 'webkit-wpe';
+  /** Select the in-process Rust engine (default), platform WebKit, or Linux headless WPE. */
+  engine?: 'rust' | 'webkit' | 'webkit-wpe';
   /** WebKit helper executable; otherwise discovered in @brimp/webkit for the selected engine. */
   executablePath?: string;
+  /** Set false for interactive WebKit windows. Defaults to hidden on macOS and automatic on Linux. */
+  headless?: boolean;
   /** Persist origin localStorage, CacheStorage and IndexedDB in this file. */
   storagePath?: string | null;
   clock?: { mode?: 'system' | 'logical'; epochMs?: number };
@@ -343,6 +345,7 @@ export class ElementHandle extends JSHandle {
   getAttribute(name: string): Promise<string | null>;
   setAttribute(name: string, value: string): Promise<null>;
   textContent(): Promise<string>;
+  boundingBox(): Promise<BoundingBox | null>;
   html(): Promise<string>;
   setTextContent(text: string): Promise<null>;
   remove(): Promise<null>;
@@ -588,6 +591,12 @@ export interface OperationOptions {
   timeout?: number;
   signal?: AbortSignal;
 }
+export interface BoundingBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 export interface SelectorWaitOptions extends OperationOptions {
   state?: 'attached' | 'detached' | 'visible' | 'hidden';
 }
@@ -599,6 +608,8 @@ export class Locator {
   waitFor(options?: SelectorWaitOptions): Promise<void>;
   count(options?: OperationOptions): Promise<number>;
   textContent(options?: OperationOptions): Promise<string>;
+  /** Border box in main frame viewport coordinates, or null without a box. */
+  boundingBox(options?: OperationOptions): Promise<BoundingBox | null>;
   getAttribute(name: string, options?: OperationOptions): Promise<string | null>;
   click(options?: OperationOptions): Promise<void>;
   hover(options?: OperationOptions): Promise<void>;

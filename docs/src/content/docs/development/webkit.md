@@ -6,13 +6,13 @@ description: Build the macOS or Linux WebKit host and exercise the shared Python
 The WebKit backend runs a full browser in a separate process. Python and Node
 share a Rust adapter, which starts a small embedding host and exchanges
 length-prefixed JSON over private pipes. WebKit owns navigation, JavaScript,
-layout, cookies and input. The existing `runtime` engine remains the default.
+layout, cookies and input. The default engine is `rust`.
 
-This backend is under development on macOS and Linux. The helper uses the Brimp
-WebKit fork and its local embedding interface. The release pipeline packages the helper and engine libraries in the separate
-`brimp-webkit` / `@brimp/webkit` distributions. See the
-[packaging guide](/development/packaging/#webkit-companion-packages) for installation,
-platform requirements and the engine release prerequisite.
+If you [installed Brimp](/install/), skip the build steps and
+[select WebKit](#select-webkit). The `brimp-webkit` and `@brimp/webkit`
+packages include the helper and engine libraries. To build your own host,
+use the Brimp WebKit fork and the
+[pinned SDK](/development/packaging/#webkit-companion-packages).
 
 ## Build on macOS
 
@@ -99,39 +99,80 @@ debugging port.
 
 ## Select WebKit
 
+These examples use the installed companion and the
+[local tutorial server](/quick-start/#1-start-the-example-site).
+Both print `200 Brimp tutorial`.
+
 ```python
 import brimp
 
-with brimp.Session(
-    engine="webkit",
-    executable_path="target/webkit/brimp-webkit",
-) as session:
-    page = session.new_page()
-    page.get("https://example.com")
+with brimp.Session(engine="webkit") as session:
+    page = session.get("http://127.0.0.1:8765/")
     print(page.status_code, page.evaluate("document.title"))
 ```
 
 ```js
 import { createSession } from '@brimp/brimp';
 
-const session = await createSession({
-  engine: 'webkit',
-  executablePath: 'target/webkit/brimp-webkit',
-});
+const session = await createSession({ engine: 'webkit' });
 try {
-  const page = await session.newPage();
-  await page.get('https://example.com');
+  const page = await session.get('http://127.0.0.1:8765/');
   console.log(page.statusCode, await page.evaluate('document.title'));
 } finally {
   await session.close();
 }
 ```
 
-`brimp.AsyncSession` accepts the same engine options. Without an explicit
-executable path, Python and Node resolve the installed WebKit companion package.
-Each session
-owns a helper and an ephemeral WebKit data store. Pages within a session share
-cookies and browser storage.
+`brimp.AsyncSession` accepts the same engine options. To test a local build,
+pass `executable_path="target/webkit/brimp-webkit"` in Python or
+`executablePath: 'target/webkit/brimp-webkit'` in Node.js.
+Each session owns a helper and a persistent WebKit data store that is removed
+when the session closes. Pages within a session share cookies and browser
+storage.
+
+### Open visible windows
+
+Set `headless=False` in Python or `headless: false` in Node. Keep the session
+open while inspecting the page.
+
+```python
+import brimp
+
+with brimp.Session(engine="webkit", headless=False) as session:
+    session.get("https://example.com")
+    input("Press Enter to close the session…")
+```
+
+```js
+import { createInterface } from 'node:readline/promises';
+import { createSession } from '@brimp/brimp';
+
+const session = await createSession({
+  engine: 'webkit',
+  headless: false,
+});
+const terminal = createInterface({ input: process.stdin, output: process.stdout });
+try {
+  await session.get('https://example.com');
+  await terminal.question('Press Enter to close the session…');
+} finally {
+  terminal.close();
+  await session.close();
+}
+```
+
+On macOS, windows are hidden by default. Headed pages and popups each open
+in a resizable window that accepts mouse and keyboard input. Closing a window
+closes its page. Rebuild the macOS host for headed support. Custom launchers
+must forward the `--headed` argument.
+
+On Linux, GTK uses the desktop when available and starts Xvfb when needed.
+Explicit `false` requires `DISPLAY` or `WAYLAND_DISPLAY`. Explicit `true`
+uses a private Xvfb display even on a desktop. Both override automatic display
+selection and the display preference in `BRIMP_WEBKIT_HEADLESS`.
+The `rust` and `webkit-wpe` engines reject headed mode.
+
+### WebKit behavior and limitations
 
 The host presents the Safari application token, hides
 `navigator.webdriver` (the Cocoa policy on macOS and
@@ -153,12 +194,25 @@ popups, initialization scripts, cookies and cache clearing. Routing, streaming,
 file uploads, drag-and-drop, extraction and cross-origin frame locators still
 need backend implementations. Unsupported operations raise an error.
 Mutation, WebSocket, EventSource and pre-creation popup event subscriptions are
-also unsupported. Request snapshots require HTTP(S); custom redirect policies,
-keyboard modifiers and interpolated mouse movement are not implemented yet.
+also unsupported. Request snapshots require HTTP(S); custom redirect policies and
+keyboard modifiers are not implemented yet.
 Set page headers before navigation when changing an existing session header;
 conflicting per-request overrides are rejected.
 Inspector can coalesce repeated response headers. Byte access preserves the
 resource bytes after transport decompression, before character decoding.
+
+Mouse movement supports `steps` in both WebKit hosts. The adapter sends ordered
+native samples from the last acknowledged pointer position, including positions
+set by selector clicks and hovers. Held mouse buttons and their modifiers carry
+through movement. Mouse operations on a page run serially, and all samples share
+one operation timeout. Cancellation stops further samples; an event already sent
+to WebKit may still complete. Native coordinate rounding and viewport bounds
+apply to each sample; rendering can also produce repeated hover events at the
+same position. Rebuild the hosts to include native command ordering after
+cancellation.
+The macOS host gives hidden windows virtual focus so WebKit delivers hover
+events without activating the desktop application. In headed mode, bring the
+window to the foreground for hover interactions.
 
 Timeouts and cancellation stop polling and pending promise operations. If a
 synchronous script blocks its content process, cancellation terminates that
@@ -231,6 +285,5 @@ companion's `manylinux_2_39` baseline, then pass the separately packaged WPE SDK
 The companion locators accept `brimp_webkit.executable_path(engine="webkit-wpe")`
 and `require('@brimp/webkit').executablePath('webkit-wpe')`; Brimp calls these
 automatically when `executable_path`/`executablePath` is omitted. A package
-without WPE reports that the engine is unavailable. The pinned post12 SDK
-release adds these WPE artifacts. Until it is published, use the source build.
-Linux companion releases bundle and test both backends.
+without WPE reports that the engine is unavailable. Linux companion releases
+bundle and test both GTK and WPE from `webkit-v-27.2.post13`.

@@ -36,6 +36,16 @@ use crate::runtime::{ExtractedDocument, ExtractionError, ExtractionOptions, Task
 
 type ConsoleCallback = Rc<dyn Fn(&str)>;
 
+/// Host scripts keep their realm-scoped hooks on a symbol key that the page
+/// cannot name; the host retains the function and removes it from the global.
+fn take_shadow_query(js: &JsRuntime) -> Result<ProtectedJsObject, JsException> {
+    let hook = js
+        .eval("globalThis[Symbol.for('brimp.shadowQuery')]")?
+        .to_object()?;
+    js.eval("delete globalThis[Symbol.for('brimp.shadowQuery')]")?;
+    Ok(hook)
+}
+
 pub struct Page {
     session_id: u64,
     pub(super) operation_deadline: Option<Instant>,
@@ -61,6 +71,7 @@ pub struct Page {
     profile_identity_setter: ProtectedJsObject,
     profile_controller: ProtectedJsObject,
     module_loader: ProtectedJsObject,
+    shadow_query: ProtectedJsObject,
     defuddle_extractor: Option<ProtectedJsObject>,
     timers: Rc<RefCell<TimerQueue>>,
     pub(super) browsing_context: Arc<BrowsingContext>,
@@ -165,6 +176,7 @@ impl Page {
         let module_loader = js
             .eval(include_str!("../../js/internal/module_loader.js"))?
             .to_object()?;
+        let shadow_query = take_shadow_query(&js)?;
         let (profile_identity_setter, profile_controller) = install_profile(&js, &options.profile)?;
         let bridge = super::bridge::BridgeRuntime::new(
             &js,
@@ -196,6 +208,7 @@ impl Page {
             profile_identity_setter,
             profile_controller,
             module_loader,
+            shadow_query,
             defuddle_extractor: None,
             timers,
             browsing_context,
@@ -371,6 +384,7 @@ impl Page {
         let module_loader = js
             .eval(include_str!("../../js/internal/module_loader.js"))?
             .to_object()?;
+        let shadow_query = take_shadow_query(&js)?;
         let (profile_identity_setter, profile_controller) = install_profile(&js, &self.profile)?;
         if !self.navigator_identity_override.is_empty() {
             js.call_function_with_string(
@@ -396,6 +410,7 @@ impl Page {
         self.profile_identity_setter = profile_identity_setter;
         self.profile_controller = profile_controller;
         self.module_loader = module_loader;
+        self.shadow_query = shadow_query;
         self.defuddle_extractor = None;
         self.timers = timers;
         self.fetches = fetches;
@@ -457,6 +472,13 @@ impl Page {
         let value = self.js.eval(source)?;
         self.start_pending_fetches()?;
         Ok(value)
+    }
+
+    /// Shadow-root contents, closed ones included, for a host-side query.
+    pub(crate) fn shadow_query(&self, selector: &str) -> Result<ProtectedJsObject, JsException> {
+        self.js
+            .call_function_with_string(&self.shadow_query, selector)?
+            .to_object()
     }
 
     pub(crate) fn call_native(

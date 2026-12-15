@@ -18,9 +18,9 @@ Use it when an HTTP response contains an HTML shell and JavaScript supplies
 the content you need. Fetch the page, let its scripts update the document, then
 read the HTML, evaluate JavaScript, or extract an article as Markdown.
 
-Brimp runs inside your Python or Node.js application and also provides a CLI.
-It executes page scripts without opening a browser window. Tasks that need
-layout, screenshots, or visual interaction require a full browser.
+The default Rust engine runs in process and executes page scripts without
+opening a window. Python and Node.js can also [use WebKit](/guides/automation/#choose-an-engine)
+for browser layout, native input, or a visible window.
 
 Install the [Python or Node.js package](/install/), then run the
 [quick start](/quick-start/).
@@ -34,6 +34,6 @@ Install the [Python or Node.js package](/install/), then run the
 
 ## Pick an interface
 
-- **Python** for synchronous, Requests-style navigation and extraction.
-- **Node.js** for an asynchronous in-process browser API.
+- **Python** for synchronous or asyncio workflows.
+- **Node.js** for a Promise-based API with TypeScript types.
 - **CLI** for shell scripts, JavaScript evaluation, and page extraction.

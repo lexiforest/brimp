@@ -128,11 +128,13 @@ class _Requests:
 class Session(_Requests):
     """Own pages, shared cookies, request defaults and browser subsystem plugins.
 
-    Omit plugins for the browser defaults; an explicit list replaces that set.
-    Pass plugins=[] for core-only execution.
-    engine="webkit" selects platform WebKit; engine="webkit-wpe" selects Linux
-    headless WPE. executable_path selects a host explicitly; otherwise the
-    matching engine is located in the brimp-webkit companion package.
+    The default engine="rust" runs in process with browser plugins enabled.
+    An explicit plugin list replaces the defaults. Pass plugins=[] for core-only execution.
+    engine="webkit" selects platform WebKit and engine="webkit-wpe" selects Linux
+    headless WPE. Both default to an empty plugin list. Set executable_path to
+    select a host explicitly or install the brimp-webkit companion package.
+    For engine="webkit", headless=False opens interactive windows and True hides
+    them. The default is hidden on macOS and automatic on Linux.
 
     Use as a context manager to close all owned pages. timeout accepts numeric seconds,
     or None/zero to disable the deadline.
@@ -169,8 +171,9 @@ class Session(_Requests):
         time_origin=None,
         diagnostics=None,
         storage_path=None,
-        engine="runtime",
+        engine="rust",
         executable_path=None,
+        headless=None,
     ):
         if isinstance(profile, Fingerprint):
             profile = {"values": {"network": {"fingerprint": profile}}}
@@ -194,7 +197,7 @@ class Session(_Requests):
         bound = []
         try:
             selected_plugins = (
-                (_browser_plugins() if engine == "runtime" else []) if plugins is None else plugins
+                (_browser_plugins() if engine == "rust" else []) if plugins is None else plugins
             )
             for plugin in selected_plugins:
                 plugin, dispose = plugin._bind()
@@ -228,6 +231,7 @@ class Session(_Requests):
                 engine,
                 None if executable_path is None else str(executable_path),
                 None if impersonate is None else str(impersonate),
+                headless,
             )
         except BaseException:
             self._dispose_plugins()
@@ -1077,6 +1081,14 @@ class ElementHandle(JSHandle):
 
     def text_content(self):
         return self._value("node => node.textContent")
+
+    def bounding_box(self):
+        """Border box in main frame viewport coordinates, or None without a box."""
+        return self._value(
+            "node => { if (node.getClientRects().length === 0) return null;"
+            " const box = node.getBoundingClientRect();"
+            " return {x: box.x, y: box.y, width: box.width, height: box.height}; }"
+        )
 
     def html(self):
         return self._value("node => node.outerHTML")

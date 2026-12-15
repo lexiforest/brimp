@@ -4,7 +4,37 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createSession, Timeout } from '../index.js';
 
-for (const engine of ['runtime', 'webkit', 'webkit-wpe']) {
+test('the runtime engine name is rejected', async () => {
+  await assert.rejects(
+    createSession({ engine: 'runtime' }),
+    /engine must be 'rust', 'webkit' or 'webkit-wpe'/,
+  );
+});
+
+test('headed mode requires platform WebKit', async () => {
+  await assert.rejects(createSession({ headless: false }), /headless=false/);
+});
+
+test(
+  'macOS WebKit can open a headed page',
+  { skip: process.platform !== 'darwin' || !process.env.BRIMP_WEBKIT_EXECUTABLE },
+  async () => {
+    const session = await createSession({
+      engine: 'webkit',
+      executablePath: process.env.BRIMP_WEBKIT_EXECUTABLE,
+      headless: false,
+    });
+    try {
+      const page = await session.newPage();
+      assert.equal(await page.evaluate('6 * 7'), 42);
+      await page.close();
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+for (const engine of ['rust', 'webkit', 'webkit-wpe']) {
   const executable =
     engine === 'webkit-wpe'
       ? process.env.BRIMP_WEBKIT_WPE_EXECUTABLE
@@ -12,7 +42,7 @@ for (const engine of ['runtime', 'webkit', 'webkit-wpe']) {
   test(
     `${engine}: shared navigation, value, input and cancellation contract`,
     {
-      skip: engine !== 'runtime' && !executable,
+      skip: engine !== 'rust' && !executable,
     },
     async () => {
       const body = Buffer.from(
@@ -30,7 +60,7 @@ for (const engine of ['runtime', 'webkit', 'webkit-wpe']) {
           engine,
           plugins: [],
           timeout: 15000,
-          executablePath: engine !== 'runtime' ? executable : undefined,
+          executablePath: engine !== 'rust' ? executable : undefined,
         });
         const page = await session.newPage();
         await page.get(`http://127.0.0.1:${server.address().port}/`);
@@ -41,6 +71,20 @@ for (const engine of ['runtime', 'webkit', 'webkit-wpe']) {
         assert.equal(await page.evaluate('document.querySelector("#field").value'), 'hello');
         await page.locator('#go').click();
         assert.equal(await page.evaluate('clicked'), true);
+        await page.mouse.move(40, 100);
+        await page.evaluate(`
+          globalThis.moves = [];
+          addEventListener('mousemove', event => {
+            const sample = [event.clientX, event.clientY, event.isTrusted];
+            if (JSON.stringify(moves.at(-1)) !== JSON.stringify(sample)) moves.push(sample);
+          });
+        `);
+        await page.mouse.move(100, 100, { steps: 3 });
+        assert.deepEqual(await page.evaluate('moves'), [
+          [60, 100, true],
+          [80, 100, true],
+          [100, 100, true],
+        ]);
         assert.equal(await page.evaluate('navigator.webdriver'), false);
         if (engine === 'webkit' && process.platform === 'darwin') {
           assert.equal(await page.evaluate('outerHeight > innerHeight'), true);

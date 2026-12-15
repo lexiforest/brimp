@@ -116,6 +116,7 @@ pub(crate) fn execute_operation(
             selector,
             all,
         } => {
+            let shadow = root.is_none();
             let document;
             let root = match root {
                 Some(token) => {
@@ -128,27 +129,44 @@ pub(crate) fn execute_operation(
                 }
             };
             let nodes = page.call_native(
-                    "(input, root) => { const { selector, all } = JSON.parse(input); return { value: all ? Array.from(root.value.querySelectorAll(selector)) : [root.value.querySelector(selector)].filter(Boolean) }; }",
+                    "(input, root) => { const { selector, all } = JSON.parse(input); return all ? Array.from(root.value.querySelectorAll(selector)) : [root.value.querySelector(selector)].filter(Boolean); }",
                     &json!({ "selector": selector, "all": all }).to_string(), root,
                 )?.to_object()?;
-            let len = page
-                .call_native("(_, nodes) => nodes.value.length", "", &nodes)?
-                .to_number()? as usize;
-            let mut tokens = Vec::with_capacity(len);
-            for index in 0..len {
-                let node = page
-                    .call_native(
-                        "(index, nodes) => ({value: nodes.value[Number(index)]})",
-                        &index.to_string(),
-                        &nodes,
-                    )?
-                    .to_object()?;
-                tokens.push(retain_handle(page, &node)?);
+            let mut tokens = node_handles(page, &nodes)?;
+            // Page queries stop at shadow boundaries. The realm's host hook
+            // reaches every root, closed ones included; append those matches.
+            if shadow && (all || tokens.is_empty()) {
+                let matches = page.shadow_query(&selector)?;
+                tokens.extend(node_handles(page, &matches)?);
+            }
+            if !all {
+                tokens.truncate(1);
             }
             OperationResult::Handles(tokens)
         }
     };
     Ok(result)
+}
+
+fn node_handles(
+    page: &mut Page,
+    nodes: &ProtectedJsObject,
+) -> Result<Vec<JSHandle>, AutomationError> {
+    let len = page
+        .call_native("(_, nodes) => nodes.length", "", nodes)?
+        .to_number()? as usize;
+    let mut tokens = Vec::with_capacity(len);
+    for index in 0..len {
+        let node = page
+            .call_native(
+                "(index, nodes) => ({value: nodes[Number(index)]})",
+                &index.to_string(),
+                nodes,
+            )?
+            .to_object()?;
+        tokens.push(retain_handle(page, &node)?);
+    }
+    Ok(tokens)
 }
 
 fn json_value(page: &Page, value: &ProtectedJsObject) -> Result<Value, AutomationError> {

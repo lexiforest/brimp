@@ -76,6 +76,22 @@ function pollAutomation(input, state, prepareInput) {
       rect.height > 0
     );
   };
+  // The border box in main frame viewport coordinates: subframes report boxes
+  // relative to their own viewport, so each owner frame's position is added.
+  const borderBox = (element) => {
+    if (!element || element.getClientRects().length === 0) return null;
+    const box = element.getBoundingClientRect();
+    let x = box.x;
+    let y = box.y;
+    for (let view = realm; view; view = view.parent) {
+      const frame = view.frameElement;
+      if (!frame) break;
+      const outer = frame.getBoundingClientRect();
+      x += outer.x + frame.clientLeft;
+      y += outer.y + frame.clientTop;
+    }
+    return { x, y, width: box.width, height: box.height };
+  };
   if (command.op === 'wait') {
     const states = {
       attached: !!target,
@@ -87,6 +103,7 @@ function pollAutomation(input, state, prepareInput) {
     return { done: states[command.state], value: null };
   }
   if (!target) return pending();
+  if (command.op === 'box') return { done: true, value: borderBox(target) };
   if (command.op === 'text') return { done: true, value: target.textContent };
   if (command.op === 'attribute') return { done: true, value: target.getAttribute(command.name) };
   if (command.op !== 'input') return { error: `Unknown automation operation: ${command.op}` };
