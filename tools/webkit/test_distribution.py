@@ -24,17 +24,13 @@ def main():
     source.add_argument("--dist", type=Path, help="locally built companion packages")
     source.add_argument(
         "--published",
-        help="exact companion version from PyPI (Python-only while npm publishing is paused)",
+        help="exact companion version from PyPI and npm",
     )
     parser.add_argument("--base-wheels", type=Path, required=True)
-    parser.add_argument(
-        "--base-node", type=Path, help="Node packages for testing a local companion"
-    )
+    parser.add_argument("--base-node", type=Path, required=True)
     parser.add_argument("--hide-sdk", type=Path, action="append", default=[])
     parser.add_argument("--wpe", action="store_true", help="require and test bundled WPE too")
     args = parser.parse_args()
-    if args.dist and not args.base_node:
-        parser.error("--dist requires --base-node")
     hidden_sdks = []
     try:
         for sdk in args.hide_sdk:
@@ -113,23 +109,16 @@ def main():
                 ROOT / "bindings/python/tests/test_browser_backend.py", root / "test_backend.py"
             )
             run([python, "-m", "pytest", root / "test_backend.py", "-v"], root, environment)
-            if args.published:
-                print(
-                    json.dumps(
-                        {
-                            "python": "passed",
-                            "node": "not run: npm publishing is paused",
-                            "sdk_hidden": bool(hidden_sdks),
-                            "published_companion": args.published,
-                            "automatic_discovery": True,
-                        }
-                    )
-                )
-                return
             # Use another extraction directory to test Node's independent installation path.
             environment["XDG_CACHE_HOME"] = str(root / "node-cache")
             (root / "package.json").write_text('{"private":true,"type":"module"}\n')
-            packages = [*args.base_node.resolve().glob("*.tgz"), *args.dist.resolve().glob("*.tgz")]
+            packages = list(args.base_node.resolve().glob("*.tgz"))
+            if args.dist:
+                # Both wrappers and native packages are provided locally.
+                packages.extend(args.dist.resolve().glob("*.tgz"))
+            else:
+                # Resolve the wrapper's pinned companion and its platform package from npm.
+                packages.append(f"@brimp/webkit@{args.published}")
             run(
                 [
                     "npm",
@@ -137,7 +126,7 @@ def main():
                     "--ignore-scripts",
                     "--no-audit",
                     "--no-fund",
-                    "--omit=optional",
+                    "--omit=optional" if args.dist else "--include=optional",
                     *packages,
                 ],
                 root,

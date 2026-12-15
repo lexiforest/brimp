@@ -42,7 +42,15 @@ This also installs the pinned `brimp-webkit` package; no extra is needed.
 
 ## Node.js
 
-Use Node.js 22.19 or newer. While npm publishing is paused, download the
+Use Node.js 22.19 or newer. For versions published to npm, install the wrapper
+with optional dependencies enabled so npm selects the native packages.
+
+```sh
+npm install --include=optional @brimp/brimp
+```
+
+Check `npm view @brimp/brimp version` before relying on features from a
+specific release. For releases distributed only as archives, download the
 four `.tgz` files for your platform from
 [GitHub Releases](https://github.com/lexiforest/brimp/releases). Each release
 provides a wrapper and a native package.

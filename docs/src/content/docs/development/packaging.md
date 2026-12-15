@@ -148,12 +148,10 @@ and regenerates RECORD after adding the library and adjusting loader paths.
 | `v0.1.5` | Cargo workspace and Brimp binding metadata | Brimp wheels, npm packages and CLI archives |
 | `webkit-v0.1.3` | `version` in `tools/webkit/release.json` | brimp-webkit wheels and @brimp/webkit packages |
 
-Brimp releases build and smoke-test the four platform distributions, then install
-the new Python wheel in a clean environment. pip resolves its required
-`brimp-webkit` dependency from PyPI, matching the user installation path. While
-npm publishing is paused, these checks do not require a published Node companion
-or GitHub release tarballs. Node builds and runtime tests remain enabled, and
-companion candidate releases still test both Python and Node packages.
+Brimp releases build and smoke-test the four platform distributions. On macOS
+arm64 and Linux x64, clean installations test the candidate Python wheel and
+Node packages against the pinned companion from PyPI and npm. The Node check
+includes optional dependencies so npm selects the WebKit platform package.
 Brimp releases do not download a WebKit SDK, build its host, or repackage or
 publish the companion. The separate JavaScriptCore SDK is still needed to build
 Brimp's default runtime.
@@ -171,12 +169,22 @@ artifacts does not make Python installation on Windows supported until a Windows
 companion wheel is available.
 
 Both release types validate their tag, write `SHA256SUMS`, publish wheels through
-PyPI trusted publishing, and create a GitHub release. npm registry publication is
-paused for both Brimp and its companion. Node packages are still built, tested,
-and attached to GitHub Releases as `.tgz` archives; no `NPM_TOKEN` is required.
+PyPI trusted publishing, and create a GitHub release including the Node tarballs.
 Companion releases do not replace the latest Brimp release used by the CLI installer.
 
-PyPI trusted publishing must be configured for the `pypi` environment.
+### npm trusted publishing
+
+After the GitHub release succeeds, **Publish npm packages** publishes the
+tested tarballs using GitHub Actions OIDC. Configure each wrapper and native
+package on npm to allow direct publishing from `lexiforest/brimp`, workflow
+`release.yaml`, environment `pypi`. This is the same environment used for
+PyPI trusted publishing. The job needs `id-token: write` and no npm secret.
+
+The job checks the native packages against the wrapper's dependency list.
+It waits for the registry to serve each native version with the expected
+SHA-512 integrity hash before publishing the wrapper. If publication stops,
+rerun just the failed npm job. It skips matching versions and stops if a
+published version has different contents.
 
 ## WebKit companion packages
 
@@ -209,9 +217,9 @@ The companion packager rejects SDKs with a different minimum instead of relabeli
 them. The engine workflow and the Brimp release workflow both gate publication
 on macOS 26 tests.
 
-The Brimp repository publishes `brimp-webkit` to PyPI and distributes `@brimp/webkit`
-and its two platform packages as GitHub release tarballs while npm publishing is
-paused. They share the independent companion version in `tools/webkit/release.json`.
+The Brimp repository publishes `brimp-webkit` to PyPI and `@brimp/webkit`
+and its two platform packages to npm. They share the independent companion
+version in `tools/webkit/release.json`.
 Brimp's required Python and Node dependencies
 pin that companion version; `scripts/check_versions.py` checks those pins
 without requiring the Brimp and companion versions to match. Multiple Brimp
@@ -239,9 +247,7 @@ the companion payload.
 pip install brimp
 ```
 
-For Node, install the main and matching platform `.tgz` files for both Brimp and
-its pinned companion from their GitHub Releases. Registry installation will be
-available when npm publishing resumes.
+For Node, follow the [npm or tarball installation instructions](/install/#nodejs).
 
 Native binaries are stripped before packaging; Linux stripping precedes auditwheel
 repair, and macOS code is re-signed afterward. Development headers, static
@@ -290,12 +296,12 @@ Before the first release with WebKit:
    Build and run installed-package tests against these published artifacts
    before publishing Brimp.
    The earlier Ubuntu 26.04 fixed-prefix SDK is rejected by this pipeline.
-2. Configure PyPI trusted publishing for **both** `brimp` and `brimp-webkit`,
-   using this repository, `release.yaml`, and the `pypi` environment.
+2. Configure trusted publishing for both PyPI projects and all eight npm
+   packages using this repository, `release.yaml`, and the `pypi` environment.
 3. Run the Release workflow manually with `package=webkit`. Once its checks pass,
-   push `webkit-v0.1.3` to publish its wheels to PyPI and its artifacts to GitHub Releases.
+   push the companion tag. Wait for both PyPI and npm publication to finish.
 4. Run the workflow manually with `package=brimp` to test Brimp against that
-   published companion. Once its checks pass, push `v0.1.5` to publish Brimp.
+   published companion. Once its checks pass, push the Brimp tag.
    Later Brimp versions use only their own `v*` tag while the companion is unchanged.
 
 For version checks, use `python scripts/check_versions.py --tag v0.1.5` for Brimp

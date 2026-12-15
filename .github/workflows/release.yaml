@@ -56,7 +56,7 @@ jobs:
           sudo apt-get install -y patchelf libatomic1
           python -m pip install pytest
           python -m pip install wheel
-          python -m pytest bindings/python/test_packaging.py bindings/test_native_runtime.py tools/webkit/test_webkit_packaging.py scripts/test_release_versions.py
+          python -m pytest bindings/python/test_packaging.py bindings/test_native_runtime.py tools/webkit/test_webkit_packaging.py scripts/test_release_versions.py scripts/test_publish_npm.py
 
   linux:
     name: Build Linux ${{ matrix.target }}
@@ -328,7 +328,6 @@ jobs:
         with:
           python-version: '3.11'
       - uses: actions/setup-node@v6
-        if: needs.verify.outputs.package == 'webkit'
         with:
           node-version: '22.19.0'
       - name: Install packaging tools
@@ -372,13 +371,11 @@ jobs:
           name: wheel-${{ matrix.rust_target }}
           path: dist/base-wheels
       - name: Download base Node platform package
-        if: needs.verify.outputs.package == 'webkit'
         uses: actions/download-artifact@v4
         with:
           name: node-${{ matrix.rust_target }}
           path: dist/base-node
       - name: Download base Node wrapper
-        if: needs.verify.outputs.package == 'webkit'
         uses: actions/download-artifact@v4
         with:
           name: node-main
@@ -390,7 +387,7 @@ jobs:
           WEBKIT_VERSION: ${{ needs.verify.outputs.webkit_version }}
         run: |
           if [ "$RELEASE_PACKAGE" = webkit ]; then
-            companion=(--dist dist/webkit --hide-sdk "$BRIMP_WEBKIT_SDK" --base-node dist/base-node)
+            companion=(--dist dist/webkit --hide-sdk "$BRIMP_WEBKIT_SDK")
             if [ "$RUNNER_OS" = Linux ]; then
               companion+=(--hide-sdk "$BRIMP_WEBKIT_WPE_SDK")
             fi
@@ -405,10 +402,10 @@ jobs:
             docker run --rm --privileged \
               -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -w "$GITHUB_WORKSPACE" \
               brimp-webkit-runtime-test tools/webkit/test_distribution.py \
-              "${companion[@]}" --base-wheels dist/base-wheels
+              "${companion[@]}" --base-wheels dist/base-wheels --base-node dist/base-node
           else
             python tools/webkit/test_distribution.py \
-              "${companion[@]}" --base-wheels dist/base-wheels
+              "${companion[@]}" --base-wheels dist/base-wheels --base-node dist/base-node
           fi
       - name: Upload WebKit packages
         if: needs.verify.outputs.package == 'webkit'
@@ -429,7 +426,6 @@ jobs:
         with:
           python-version: '3.11'
       - uses: actions/setup-node@v6
-        if: needs.verify.outputs.package == 'webkit'
         with:
           node-version: '22.19.0'
       - uses: actions/download-artifact@v4
@@ -437,12 +433,10 @@ jobs:
           name: wheel-aarch64-apple-darwin
           path: dist/base-wheels
       - uses: actions/download-artifact@v4
-        if: needs.verify.outputs.package == 'webkit'
         with:
           name: node-aarch64-apple-darwin
           path: dist/base-node
       - uses: actions/download-artifact@v4
-        if: needs.verify.outputs.package == 'webkit'
         with:
           name: node-main
           path: dist/base-node
@@ -457,12 +451,12 @@ jobs:
           WEBKIT_VERSION: ${{ needs.verify.outputs.webkit_version }}
         run: |
           if [ "$RELEASE_PACKAGE" = webkit ]; then
-            companion=(--dist dist/webkit --base-node dist/base-node)
+            companion=(--dist dist/webkit)
           else
             companion=(--published "$WEBKIT_VERSION")
           fi
           python tools/webkit/test_distribution.py "${companion[@]}" \
-            --base-wheels dist/base-wheels
+            --base-wheels dist/base-wheels --base-node dist/base-node
 
   publish:
     name: Publish release
@@ -570,8 +564,6 @@ jobs:
         with:
           packages-dir: dist/pypi/
 
-      # npm registry publishing is paused. Keep the tested Node tarballs
-      # available for download in the GitHub release.
       - name: Create GitHub release
         uses: softprops/action-gh-release@v3
         with:
@@ -583,3 +575,30 @@ jobs:
             dist/node/*.tgz
             dist/webkit/*
             dist/SHA256SUMS
+
+  publish-npm:
+    name: Publish npm packages
+    if: github.event_name == 'push'
+    needs: [verify, publish]
+    runs-on: ubuntu-24.04
+    environment: pypi
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ needs.verify.outputs.package == 'webkit' && 'webkit-*' || 'node-*' }}
+          path: dist/npm
+          merge-multiple: true
+      - name: Publish platform packages before the wrapper
+        run: python3 scripts/publish_npm.py "$GITHUB_REF_NAME"

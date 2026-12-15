@@ -67,6 +67,7 @@ def package_json(source: dict, name: str, os_name: str | None, cpu: str | None) 
         "version": source["version"],
         "description": source["description"],
         "license": source["license"],
+        "repository": source["repository"],
         "main": "brimp.node",
         "files": ["brimp.node", "LICENSE", "licenses", "native"],
         "engines": source["engines"],

@@ -263,13 +263,17 @@ def test_companion_metadata_uses_its_own_version(tmp_path, monkeypatch):
     assert "Version: 7.8.9\n" in (metadata / "METADATA").read_text()
 
 
-def test_published_companion_uses_pip_dependency_resolution_only(tmp_path, monkeypatch, capsys):
+def test_published_companion_uses_pypi_and_npm(tmp_path, monkeypatch, capsys):
     import test_distribution
 
     wheels = tmp_path / "wheels"
     wheels.mkdir()
     wheel = wheels / "brimp-0.1.2-py3-none-any.whl"
     wheel.touch()
+    node = tmp_path / "node"
+    node.mkdir()
+    archive = node / "brimp-npm-0.1.2.tgz"
+    archive.touch()
     monkeypatch.setattr(
         sys,
         "argv",
@@ -279,6 +283,8 @@ def test_published_companion_uses_pip_dependency_resolution_only(tmp_path, monke
             "0.1.0",
             "--base-wheels",
             str(wheels),
+            "--base-node",
+            str(node),
         ],
     )
     monkeypatch.setattr(test_distribution.venv.EnvBuilder, "create", lambda *args: None)
@@ -303,10 +309,15 @@ def test_published_companion_uses_pip_dependency_resolution_only(tmp_path, monke
         "pytest",
         str(wheel),
     ]
-    assert all(command[0].endswith("/bin/python") for command in commands)
+    install = next(cmd for cmd in commands if cmd[:2] == ["npm", "install"])
+    assert "--include=optional" in install
+    assert str(archive) in install
+    assert "@brimp/webkit@0.1.0" in install
+    assert commands[-1][:2] == ["node", "--test"]
+    assert Path(commands[-1][2]).name == "backend.test.mjs"
     result = json.loads(capsys.readouterr().out)
     assert result["python"] == "passed"
-    assert result["node"] == "not run: npm publishing is paused"
+    assert result["node"] == "passed"
 
 
 @pytest.mark.parametrize("minimum", ["15.0", "26.0", "27.0"])
@@ -407,6 +418,8 @@ def test_distribution_restores_multiple_sdks_on_failure(tmp_path, monkeypatch, p
             "--published",
             "0.1.2",
             "--base-wheels",
+            str(tmp_path),
+            "--base-node",
             str(tmp_path),
             "--hide-sdk",
             str(sdks[0]),
