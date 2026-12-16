@@ -31,7 +31,7 @@ fi
 brimp="$work/src/brimp"
 mkdir -p "$brimp"
 rsync -a --delete --no-owner --no-group \
-    --exclude=.git --exclude=target --exclude=.native --exclude=.venv \
+    --exclude=.git --exclude=.env --exclude=target --exclude=.native --exclude=.venv \
     --exclude=node_modules --exclude=__pycache__ --exclude=.cache \
     --exclude=dist --exclude='*.so' --exclude='*.node' --exclude=bundled \
     /input/brimp/ "$brimp/"
@@ -39,6 +39,7 @@ cd "$brimp"
 if [[ $stage == bindings ]]; then
     python3 scripts/prepare_native.py --target x86_64-unknown-linux-gnu \
         --output .native/release --curl-release
+    unset WEBKIT_TOKEN
     export BRIMP_JSC_SDK="$brimp/.native/release/jsc"
     export BRIMP_CURL_SDK="$brimp/.native/release/curl"
     export BRIMP_JSC_LIB_DIR="$BRIMP_JSC_SDK/lib" BRIMP_CURL_LIB_DIR="$BRIMP_CURL_SDK/lib"

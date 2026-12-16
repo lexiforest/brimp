@@ -22,9 +22,19 @@ Skia build depends on FreeType 2.10+.
 
 ## Pinned native SDKs
 
+JavaScriptCore and WebKit come from the private `lexiforest/brimp-webkit`
+repository. Create a fine-grained token limited to that repository with read
+access to **Contents**. Set `WEBKIT_TOKEN` in the environment for local downloads
+and in the Brimp repository’s **Actions secrets** for CI. Published packages
+already contain the binaries and require no GitHub token.
+
+Test and release jobs expose the secret only during SDK preparation. Fork and
+Dependabot pull requests run offline packaging checks without the native build
+matrix. The public curl-impersonate download uses no credentials.
+
 `scripts/prepare_native.py` downloads and verifies:
 
-- JavaScriptCore from `webkit-v-27.2.post11` in `lexiforest/brimp-webkit`;
+- JavaScriptCore from `webkit-v-27.2.post15` in `lexiforest/brimp-webkit`;
 - curl-impersonate `v2.3.2` from `lexiforest/curl-impersonate`, including its
   BoringSSL WebCrypto interface.
 
@@ -194,21 +204,20 @@ The pinned WebKit and standalone JavaScriptCore SDKs use these archives.
 
 | SDK | Archive |
 | --- | --- |
-| WebKit GTK Linux x86_64 | `webkit-v27.2.post13.x86_64-linux-gnu.tar.gz` |
-| WebKit WPE Linux x86_64 | `webkit-wpe-v27.2.post13.x86_64-linux-gnu.tar.gz` |
-| WebKit macOS arm64 | `webkit-v27.2.post13.arm64-macos.tar.gz` |
-| JSC Linux x86_64 | `javascriptcore-v27.2.post11.x86_64-linux-gnu.tar.gz` |
-| JSC Linux aarch64 | `javascriptcore-v27.2.post11.aarch64-linux-gnu.tar.gz` |
-| JSC macOS arm64 | `javascriptcore-v27.2.post11.arm64-macos.tar.gz` |
-| JSC Windows x86_64 | `javascriptcore-v27.2.post11.x86_64-win32.tar.gz` |
+| WebKit GTK Linux x86_64 | `webkit-v27.2.post15.x86_64-linux-gnu.tar.gz` |
+| WebKit WPE Linux x86_64 | `webkit-wpe-v27.2.post15.x86_64-linux-gnu.tar.gz` |
+| WebKit macOS arm64 | `webkit-v27.2.post15.arm64-macos.tar.gz` |
+| JSC Linux x86_64 | `javascriptcore-v27.2.post15.x86_64-linux-gnu.tar.gz` |
+| JSC Linux aarch64 | `javascriptcore-v27.2.post15.aarch64-linux-gnu.tar.gz` |
+| JSC macOS arm64 | `javascriptcore-v27.2.post15.arm64-macos.tar.gz` |
+| JSC Windows x86_64 | `javascriptcore-v27.2.post15.x86_64-win32.tar.gz` |
 
 The Windows JSC symbols archive uses `.symbols.tar.gz` after the target.
 Linux WebKit's build distribution stays in its SDK metadata (`build_os`),
 rather than its archive name. Its ABI and system requirements still apply.
-The full WebKit SDK is pinned to `webkit-v-27.2.post13`. Publish that engine
-release before building the companion. The standalone JSC dependency stays on
-the verified post11 archives; its four checksums are pinned in
-`scripts/prepare_native.py`.
+Both SDKs use `webkit-v-27.2.post15`. The WebKit tag is in
+`tools/webkit/release.json` and its source commit is in `tools/webkit/REVISION`.
+The standalone JSC tag and four SHA-256 checksums are in `scripts/prepare_native.py`.
 
 All macOS builds target 26.0.
 The JSC checksum pins match the release’s `SHA256SUMS`; both SDK downloaders
@@ -292,7 +301,7 @@ to build and test a companion candidate.
 Before the first release with WebKit:
 
 1. Validate the engine release pinned in `tools/webkit/release.json`.
-   Check the macOS, Linux GTK and Linux WPE archives for `webkit-v-27.2.post13`.
+   Check the macOS, Linux GTK and Linux WPE archives for `webkit-v-27.2.post15`.
    Build and run installed-package tests against these published artifacts
    before publishing Brimp.
    The earlier Ubuntu 26.04 fixed-prefix SDK is rejected by this pipeline.
@@ -306,7 +315,7 @@ Before the first release with WebKit:
 
 For version checks, use `python scripts/check_versions.py --tag v0.1.5` for Brimp
 or `python scripts/check_versions.py --package webkit --tag webkit-v0.1.3` for
-the companion. The engine repository's `webkit-v-27.2.post13` SDK tag is separate
+the companion. The engine repository's `webkit-v-27.2.post15` SDK tag is separate
 from this repository's `webkit-v0.1.3` package tag.
 
 Local development can use `tools/webkit/package.py --sdk PATH --out DIST

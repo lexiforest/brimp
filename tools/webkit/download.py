@@ -3,11 +3,13 @@
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import tarfile
-import urllib.request
 from pathlib import Path
 
-CONFIG = Path(__file__).with_name("release.json")
+from webkit_release import CONFIG, open_asset
+
 TARGETS = {"darwin-arm64": "arm64-macos", "linux-x64": "x86_64-linux-gnu"}
 
 
@@ -71,15 +73,16 @@ def main():
         parser.error("WPE requires Linux")
     name = "webkit-wpe" if args.port == "wpe" else "webkit"
     filename = f"{name}-v{version}.{TARGETS[args.target]}.tar.gz"
-    base = f"https://github.com/{config['repository']}/releases/download/{config['tag']}"
     args.output.mkdir(parents=True, exist_ok=False)
-    checksums = urllib.request.urlopen(base + "/SHA256SUMS", timeout=60).read().decode()
+    with open_asset(config["tag"], "SHA256SUMS") as response:
+        checksums = response.read().decode()
     expected = {
         name.removeprefix("./"): sha
         for sha, name in (line.split() for line in checksums.splitlines())
     }
     archive = args.output / filename
-    urllib.request.urlretrieve(base + "/" + filename, archive)
+    with open_asset(config["tag"], filename) as response, archive.open("wb") as output:
+        shutil.copyfileobj(response, output)
     if digest(archive) != expected[filename]:
         raise RuntimeError("WebKit release archive checksum mismatch")
     with tarfile.open(archive) as bundle:
@@ -92,8 +95,6 @@ def main():
         )
     )
     # These values are generated locally from the checked configuration/manifest.
-    import os
-
     if path := os.environ.get("GITHUB_ENV"):
         with open(path, "a") as output:
             output.write(

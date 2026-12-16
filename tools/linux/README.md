@@ -6,6 +6,10 @@ separate Ubuntu 24.04 packaging environment, see [PACKAGING.md](PACKAGING.md).
 
 ## Set up a new node
 
+Use a Git account with read access to the private `lexiforest/brimp-webkit`
+checkout. For the `bindings` and `all` stages, export `WEBKIT_TOKEN` with
+read-only Contents permission on that repository to download JavaScriptCore.
+
 As root on a new Ubuntu 26.04 node:
 
 ```sh

@@ -46,12 +46,17 @@ def test_webkit_headed_input_and_close(tmp_path):
             document.querySelector('button').onclick = e => window.clicked = e.isTrusted;
             void 0"""
         )
-        # Hover moves must arrive even if macOS never made the window key.
-        page.evaluate(
-            "window.moves = 0; addEventListener('mousemove', () => window.moves++); void 0"
-        )
-        page.mouse.move(40, 40, steps=3)
-        assert page.evaluate("window.moves") == 3
+        # macOS can refresh hover at the same position as the window becomes key.
+        page.evaluate("""
+            window.moves = [];
+            addEventListener('mousemove', e => {
+                const last = moves.at(-1);
+                if (last?.[0] !== e.clientX || last?.[1] !== e.clientY)
+                    moves.push([e.clientX, e.clientY, e.isTrusted]);
+            });
+        """)
+        page.mouse.move(42, 42, steps=3)
+        assert page.evaluate("window.moves") == [[x, x, True] for x in (14, 28, 42)]
         page.locator("button").click()
         assert page.evaluate("window.clicked") is True
         page.locator("input").fill("hello")
@@ -393,19 +398,33 @@ def test_webkit_mouse_interpolation_and_dragging(webkit_options):
         page.evaluate("moves = []")
         page.mouse.move(180, 100)
         assert page.evaluate("moves") == [[180, 100, 0, True, False, False, False, False]]
+        page.mouse.down(modifiers=4)
+        page.evaluate("moves = []")
+        page.mouse.move(200, 100)
+        assert page.evaluate("moves") == [[200, 100, 1, True, False, False, True, False]]
+        page.mouse.up()
+
+
+@pytest.mark.parametrize("dx, dy", [(0, 120), (-40, 60)])
+def test_webkit_mouse_wheel_pixel_deltas(webkit_options, dx, dy):
+    with brimp.Session(**webkit_options) as session:
+        page = mouse_page(session)
+        page.mouse.move(180, 100)
         page.evaluate("""
             document.body.style.height = '2000px';
             globalThis.wheels = [];
-            addEventListener('wheel', e => wheels.push([e.deltaX, e.deltaY, e.isTrusted]),
-                {passive: false});
+            addEventListener('wheel', e => {
+                e.preventDefault();
+                wheels.push([e.deltaX, e.deltaY, e.deltaMode, e.isTrusted]);
+            }, {passive: false});
         """)
         # Flush the updated wheel-event region through native rendering.
         page.evaluate(
             "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
         )
-        page.mouse.wheel(0, 120)
+        page.mouse.wheel(dx, dy)
         page.wait_for_function("wheels.length > 0", timeout=2)
-        assert page.evaluate("wheels") == [[0, 120, True]]
+        assert page.evaluate("wheels") == [[dx, dy, 0, True]]
 
 
 def test_webkit_mouse_starts_at_selector_position_and_is_per_page(webkit_options):

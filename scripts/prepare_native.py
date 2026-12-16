@@ -13,9 +13,11 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-JSC_VERSION = "webkit-v-27.2.post11"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/webkit"))
+from webkit_release import open_asset
+
+JSC_VERSION = "webkit-v-27.2.post15"
 JSC_ASSET_VERSION = JSC_VERSION.removeprefix("webkit-v-")
-JSC_BASE_URL = f"https://github.com/lexiforest/brimp-webkit/releases/download/{JSC_VERSION}"
 CURL_VERSION = "v2.3.2"
 CURL_BASE_URL = f"https://github.com/lexiforest/curl-impersonate/releases/download/{CURL_VERSION}"
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,11 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class Asset:
     filename: str
     sha256: str
-    base_url: str
+    base_url: str | None = None
 
-    @property
-    def url(self) -> str:
-        return f"{self.base_url}/{self.filename}"
+    def open(self):
+        if self.base_url:
+            return urllib.request.urlopen(f"{self.base_url}/{self.filename}", timeout=120)
+        return open_asset(JSC_VERSION, self.filename)
 
 
 @dataclass(frozen=True)
@@ -43,8 +46,7 @@ TARGETS = {
     "x86_64-unknown-linux-gnu": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.x86_64-linux-gnu.tar.gz",
-            "161cf938be4c44fd733fb970451e5c6fec951156fdb95acab7ff3f6321c3259f",
-            JSC_BASE_URL,
+            "698ce1b59090a892d92f672038ffa20ae44dd396c7bd170a874804f26c1eeb5e",
         ),
         Asset(
             f"libcurl-impersonate-{CURL_VERSION}.x86_64-linux-gnu.tar.gz",
@@ -55,8 +57,7 @@ TARGETS = {
     "aarch64-unknown-linux-gnu": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.aarch64-linux-gnu.tar.gz",
-            "038e4399f99df1d448a73564ec5b715490e1b83f90af73bdce3509723e8c57c3",
-            JSC_BASE_URL,
+            "db18fce9f24f7f463144fab013ba56f8ea02bb20f7532594e68c8c3c840fcc9e",
         ),
         Asset(
             f"libcurl-impersonate-{CURL_VERSION}.aarch64-linux-gnu.tar.gz",
@@ -67,8 +68,7 @@ TARGETS = {
     "aarch64-apple-darwin": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.arm64-macos.tar.gz",
-            "f03150eb99319b04dd28b6d3e86628dcb2f040386b91811a0b037dd7a025db35",
-            JSC_BASE_URL,
+            "e85f82dc060dbb8bab40673eb81707359125cc9aba9c43107f2658922aab346d",
         ),
         Asset(
             f"libcurl-impersonate-{CURL_VERSION}.arm64-macos.tar.gz",
@@ -79,8 +79,7 @@ TARGETS = {
     "x86_64-pc-windows-msvc": Target(
         Asset(
             f"javascriptcore-v{JSC_ASSET_VERSION}.x86_64-win32.tar.gz",
-            "27d162af03de817c0cccdf9ec46925e974f47db622a8c1617a605a8ee0cfaea5",
-            JSC_BASE_URL,
+            "48f6b6208cbcf4b8f25877df2e9978d39720167b8f168c50e3da54a245531c71",
         ),
         Asset(
             f"libcurl-impersonate-{CURL_VERSION}.x86_64-win32.tar.gz",
@@ -112,8 +111,8 @@ def download(asset: Asset, cache: Path) -> Path:
     archive.unlink(missing_ok=True)
     partial = archive.with_suffix(f"{archive.suffix}.partial")
     partial.unlink(missing_ok=True)
-    print(f"Downloading {asset.url}", flush=True)
-    with urllib.request.urlopen(asset.url) as response, partial.open("wb") as output:
+    print(f"Downloading {asset.filename}", flush=True)
+    with asset.open() as response, partial.open("wb") as output:
         shutil.copyfileobj(response, output)
     actual = digest(partial)
     if actual != asset.sha256:

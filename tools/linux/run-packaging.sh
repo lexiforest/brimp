@@ -31,6 +31,8 @@ jobs=${BRIMP_BUILD_JOBS:-$(awk '/MemTotal:/ { n=int($2/3145728); print n<1?1:n }
 if (( jobs > $(nproc) )); then jobs=$(nproc); fi
 
 build() {
+    local -a sdk_env=()
+    if [[ $1 == bindings ]]; then sdk_env=(-e WEBKIT_TOKEN); fi
     # Privileged Docker permits nested user namespaces. Browser processes still
     # run as an unprivileged user with WebKit's own sandbox enabled.
     docker run --rm --privileged --user "$build_uid:$build_gid" \
@@ -38,6 +40,7 @@ build() {
         --mount "type=bind,src=$webkit,dst=$webkit,readonly" \
         --mount "type=bind,src=$work,dst=$work" \
         -e "HOME=$work/home" -e "BRIMP_BUILD_JOBS=$jobs" \
+        "${sdk_env[@]}" \
         brimp-linux-build bash /input/brimp/tools/linux/package-build.sh "$1" "$webkit" "$work"
 }
 test_packages() {

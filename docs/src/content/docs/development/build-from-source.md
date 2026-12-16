@@ -32,6 +32,11 @@ Run the remaining source-build commands from this directory.
 
 ## 2. Download the native SDKs
 
+The JavaScriptCore SDK is a private GitHub release. Set `WEBKIT_TOKEN` in your
+shell to a fine-grained token with **Contents** read access to
+`lexiforest/brimp-webkit` before running the helper. Keep the token out of
+source control. Installing published packages does not require it.
+
 Choose the target for your machine:
 
 | Platform | Target | Minimum system |

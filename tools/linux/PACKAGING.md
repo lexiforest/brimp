@@ -10,6 +10,10 @@ work directory, so subsequent runs are incremental.
 
 ## Set up a new node
 
+Use a Git account with read access to the private `lexiforest/brimp-webkit`
+checkout. For the `bindings` and `all` stages, export `WEBKIT_TOKEN` with
+read-only Contents permission on that repository to download JavaScriptCore.
+
 Connect with SSH and clone both repositories. Select the WebKit branch, tag or
 commit you intend to build; the scripts never switch or pull either checkout.
 

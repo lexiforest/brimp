@@ -286,4 +286,4 @@ The companion locators accept `brimp_webkit.executable_path(engine="webkit-wpe")
 and `require('@brimp/webkit').executablePath('webkit-wpe')`; Brimp calls these
 automatically when `executable_path`/`executablePath` is omitted. A package
 without WPE reports that the engine is unavailable. Linux companion releases
-bundle and test both GTK and WPE from `webkit-v-27.2.post13`.
+bundle and test both GTK and WPE from `webkit-v-27.2.post15`.
