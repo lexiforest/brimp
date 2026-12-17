@@ -13,5 +13,11 @@ transactions through the hostStorage plugin.
 
 Native Python and Node usage is documented in [bindings](../bindings/README.md).
 
+The [WAF examples](waf/) are two small Python recipes for pages that challenge
+non-browser clients: the Cloudflare managed challenge on
+`fp-cf.impersonate.pro` (dwell, then click the Turnstile widget) and a Google
+search whose results are rendered by JavaScript. Both use the WebKit engine's
+native pointer input.
+
 Larger standalone challenge reproductions live in the sibling
 [brimp-examples](https://github.com/lexiforest/brimp-examples) repository.
