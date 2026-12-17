@@ -179,14 +179,28 @@ The host presents the Safari application token, hides
 `WebKitSettings:navigator-webdriver-enabled` on GTK/WPE). GTK uses a screen-sized
 visible window; WPE uses a 1280×720 headless view.
 
-WebKit sessions default to an empty plugin list. Runtime subsystem plugins,
-profiles, identity overrides, logical clocks, diagnostics and persistent
-runtime storage are rejected. WebKit uses its own network stack; curl proxy and
-fingerprint settings do not configure it. The `impersonate` session option is
-forwarded to the Linux host as `WEBKIT_CURL_IMPERSONATE`, so the WebKit network
-process uses that curl-impersonate profile instead of the `safari270` default.
-macOS WebKit owns its transport and ignores the option. Per-request presets are
-rejected because the WebKit transport belongs to the page.
+WebKit sessions default to an empty plugin list. Logical clocks, diagnostics,
+persistent runtime storage, runtime subsystem plugins and `network.fingerprint`
+profiles are rejected. `profile`, `user_agent`, `languages` and `platform`
+configure the page environment through the WebKit host's profile overrides. The
+overridden fields are `identity` (`user_agent`, `app_name`, `app_code_name`,
+`app_version`, `product`, `product_sub`, `vendor`, `vendor_sub`, `platform`,
+`locale`, `languages`, `timezone`, `onLine`, `cookieEnabled`, `webdriver`),
+`device` (`hardware_concurrency`, `max_touch_points`), `screen` (size, available
+rect, depth, orientation, `device_pixel_ratio`), `window` (`inner_*`, `outer_*`,
+`screen_x`, `screen_y`), `mediaQueries` (`prefers_color_scheme`,
+`prefers_reduced_motion`, `prefers_contrast`, `pointer`, `hover`), `timing`
+(`navigation_start_offset_ms`, `dom_content_loaded_ms`, `load_event_ms`),
+`webgl` (`vendor`, `renderer`, `unmasked_vendor`, `unmasked_renderer`) and
+`navigatorPlugins.pdfViewerEnabled`. Fields the WebKit build does not override
+keep WebKit's native values.
+
+WebKit uses its own network stack; curl proxy settings are rejected and a
+network fingerprint does not configure it. The `impersonate` session option or
+the profile's `network.impersonation` is forwarded to the host as
+`WEBKIT_CURL_IMPERSONATE`, selecting the curl-impersonate profile used by the
+WebKit network process instead of the `safari270` default. Per-request presets
+are rejected because the WebKit transport belongs to the page.
 
 The initial adapter covers navigation, response snapshots, evaluation and
 handles, selectors and locators, waits, native mouse/keyboard input, page events,

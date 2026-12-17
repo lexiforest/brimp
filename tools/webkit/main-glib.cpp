@@ -280,10 +280,10 @@ class Host {
     {
         auto* settings = webkit_settings_new();
         webkit_settings_set_javascript_can_open_windows_automatically(settings, TRUE);
-        // WebKitGTK's default UA advertises Safari 60.5, a version that does
-        // not exist. Match the Safari 27 profile selected by the network build.
+        // Present the standard WebKitGTK/GNOME Web UA. WebKitGTK itself sends
+        // Version/60.5 for this engine generation.
         webkit_settings_set_user_agent(settings,
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15");
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15");
         // Keep the automation page flag (network session, focus, media and
         // fullscreen behaviour) but hide its navigator.webdriver signal.
         webkit_settings_set_navigator_webdriver_enabled(settings, FALSE);
@@ -404,6 +404,8 @@ public:
         }
 #endif
         context = webkit_web_context_new();
+        const char* languages[] = {"en-US", "en", nullptr};
+        webkit_web_context_set_preferred_languages(context, languages);
         if (const char* root = g_getenv("BRIMP_WEBKIT_ROOT"))
             webkit_web_context_add_path_to_sandbox(context, root, TRUE);
         webkit_web_context_set_automation_allowed(context, TRUE);

@@ -76,32 +76,49 @@ impl Session {
         if !options.plugins.is_empty() {
             return unsupported("runtime subsystem plugins; use plugins=[]");
         }
-        if options.profile.is_some()
-            || options.clock.mode != crate::runtime::clock::TimeMode::System
+        if options.clock.mode != crate::runtime::clock::TimeMode::System
             || options.clock.epoch_ms.is_some()
             || options.diagnostics.is_some()
             || options.storage_path.is_some()
-            || options.identity.user_agent.is_some()
-            || options.identity.languages.is_some()
-            || options.identity.platform.is_some()
         {
-            return unsupported(
-                "profile, identity, logical clock, diagnostics or storage_path options",
-            );
+            return unsupported("logical clock, diagnostics or storage_path options");
         }
         let proxy = &options.network.proxy_options;
         if proxy.proxy.is_some() || proxy.proxies.is_some() || proxy.proxy_auth.is_some() {
             return unsupported("curl proxy options");
         }
         crate::runtime::routes::parse_headers(options.headers.clone())?;
+        let mut profile = options.profile.clone().unwrap_or_default();
+        options.identity.apply(&mut profile)?;
+        if profile
+            .values()
+            .get("network")
+            .and_then(|network| network.get("fingerprint"))
+            .is_some_and(|fingerprint| !fingerprint.is_null())
+        {
+            return unsupported("network fingerprint profiles");
+        }
+        let profile_overrides = if profile.values().is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(profile.values()).map_err(|error| {
+                AutomationError::Internal(format!("profile serialization failed: {error}"))
+            })?)
+        };
         let impersonation = options
             .impersonation
             .clone()
-            .filter(|target| !target.is_empty());
-        // macOS WebKit owns its transport and ignores the option entirely.
-        if cfg!(target_os = "linux")
-            && let Some(target) = &impersonation
-        {
+            .filter(|target| !target.is_empty())
+            .or_else(|| {
+                profile
+                    .values()
+                    .get("network")
+                    .and_then(|network| network.get("impersonation"))
+                    .and_then(|target| target.as_str())
+                    .filter(|target| !target.is_empty())
+                    .map(str::to_owned)
+            });
+        if let Some(target) = &impersonation {
             brimp_net::Client::new(brimp_net::Config {
                 impersonation_target: target.clone(),
                 ..Default::default()
@@ -110,7 +127,13 @@ impl Session {
             .map_err(|error| AutomationError::InvalidInput(error.to_string()))?;
         }
         let session = Arc::new(Self {
-            transport: Transport::launch(executable, impersonation.as_deref(), engine, headless)?,
+            transport: Transport::launch(
+                executable,
+                impersonation.as_deref(),
+                profile_overrides.as_deref(),
+                engine,
+                headless,
+            )?,
             options,
             pages: Mutex::new(HashMap::new()),
         });

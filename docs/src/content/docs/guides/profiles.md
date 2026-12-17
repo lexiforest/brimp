@@ -99,9 +99,9 @@ contradictory handshake. Presets without a recognised family, such as
 `okhttp4`, are accepted for any identity.
 
 Per-request presets apply to the Rust engine only. WebKit keeps the transport
-profile selected when the session starts: on Linux `impersonate` selects the
-curl-impersonate profile for the WebKit network process, while macOS uses
-WebKit's own transport and ignores the value.
+profile selected when the session starts: `impersonate` (or the profile's
+`network.impersonation`) selects the curl-impersonate profile for the WebKit
+network process through `WEBKIT_CURL_IMPERSONATE`.
 
 ## Capture from your browser
 

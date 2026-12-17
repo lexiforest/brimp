@@ -69,6 +69,7 @@ impl Transport {
     pub fn launch(
         executable: &Path,
         impersonation: Option<&str>,
+        profile: Option<&str>,
         engine: &str,
         headless: Option<bool>,
     ) -> Result<Self, AutomationError> {
@@ -90,12 +91,14 @@ impl Transport {
         if engine == "webkit-wpe" {
             command.env("LIBGL_ALWAYS_SOFTWARE", "1");
         }
-        // The Linux WebKit network process reads this before creating curl
-        // handles. macOS WebKit owns its transport, so the value is not used.
-        if cfg!(target_os = "linux")
-            && let Some(target) = impersonation
-        {
+        // The WebKit network process reads this before creating curl handles.
+        if let Some(target) = impersonation {
             command.env("WEBKIT_CURL_IMPERSONATE", target);
+        }
+        // Browser profile overrides are consumed by the WebKit host and passed
+        // to the web process (macOS XPC service or inherited on GLib ports).
+        if let Some(profile) = profile {
+            command.env("BRIMP_PROFILE", profile);
         }
         let mut child = command.spawn().map_err(|e| {
             AutomationError::Transport(format!("launch {}: {e}", executable.display()))
